@@ -29459,7 +29459,8 @@ function normalizeOTCaseRecord(c) {
     dx: src.dx || src.diagnosis || pt.dx || '—',
     postopDx: src.postopDx || src.postOpDx || '',
     procedure: src.procedure || src.surgery || src.operation || 'Procedure',
-    surgeon: resolveTreatingDoctorForPrint(caseKind === 'obg' ? 'obg' : 'ophtho', [src.surgeon, src.doctor, pt.assignedDoctor, pt.doctor]),
+    // the surgeon picked for the case is kept as picked; a default is filled in only when none was chosen
+    surgeon: String(src.surgeon || '').trim() || resolveTreatingDoctorForPrint(caseKind === 'obg' ? 'obg' : 'ophtho', [src.doctor, pt.assignedDoctor, pt.doctor]),
     anaes: src.anaes || src.anaesthesia || '—',
     room: src.room || src.otRoom || (caseKind === 'obg' ? 'Labour Room' : 'Eye OT'),
     centre: src.centre || pt.centre || getEffectiveCentre() || CURRENT_USER?.centre || 'CHD',
