@@ -50225,7 +50225,8 @@ function renderAdminUsersList() {
   const rows = Object.entries(USER_DB).map(([uname, u]) => {
     const disabled = u.disabled === true;
     const roleBadge = roleColors[u.role] || 'bd-gray';
-    return `<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:${disabled?'var(--red-lt)':'var(--g6)'};border-radius:var(--rsm);margin-bottom:6px;border:1.5px solid ${disabled?'rgba(255,59,48,.2)':'transparent'};transition:all .2s">
+    const searchText = [uname, u.name, u.role, u.dept, u.centre, u.email, disabled ? 'disabled' : 'active'].join(' ').toLowerCase().replace(/"/g, '');
+    return `<div class="bmh-user-row" data-search="${searchText}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:${disabled?'var(--red-lt)':'var(--g6)'};border-radius:var(--rsm);margin-bottom:6px;border:1.5px solid ${disabled?'rgba(255,59,48,.2)':'transparent'};transition:all .2s">
       <div style="width:34px;height:34px;border-radius:50%;background:${disabled?'var(--g3)':'var(--bmh-blue)'};display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:#fff;flex-shrink:0">
         ${(u.name||uname).replace('Dr. ','').split(' ').map(n=>n[0]||'').join('').toUpperCase().substring(0,2)}
       </div>
@@ -50249,7 +50250,31 @@ function renderAdminUsersList() {
   }).join('');
 
   el.innerHTML = rows || '<div style="padding:20px;text-align:center;color:var(--g2)">No users found</div>';
+  bmhFilterAdminUsers();
 }
+// Settings → Logins: type to find a login by name, login ID, role, department or centre
+function bmhFilterAdminUsers() {
+  const inp = document.getElementById('admin-users-search');
+  const list = document.getElementById('admin-users-list');
+  if (!list) return;
+  const words = String(inp ? inp.value : '').toLowerCase().replace(/@/g, '').split(/\s+/).filter(Boolean);
+  let shown = 0, total = 0;
+  list.querySelectorAll('.bmh-user-row').forEach(function (r) {
+    total++;
+    const hay = r.getAttribute('data-search') || '';
+    const ok = !words.length || words.every(function (w) { return hay.indexOf(w) !== -1; });
+    r.style.display = ok ? 'flex' : 'none';
+    if (ok) shown++;
+  });
+  const cnt = document.getElementById('admin-users-count');
+  if (cnt) cnt.textContent = words.length ? (shown + ' of ' + total + ' logins') : (total + ' logins');
+  let none = document.getElementById('admin-users-none');
+  if (words.length && !shown) {
+    if (!none) { none = document.createElement('div'); none.id = 'admin-users-none'; none.style.cssText = 'padding:14px;text-align:center;color:var(--g2);font-size:12px'; list.appendChild(none); }
+    none.textContent = 'No login matches “' + (inp ? inp.value : '') + '”';
+  } else if (none) none.remove();
+}
+window.bmhFilterAdminUsers = bmhFilterAdminUsers;
 
 // ── Enable / Disable a user ────────────────────────────────────
 function setUserDisabled(uname, disabled) {
