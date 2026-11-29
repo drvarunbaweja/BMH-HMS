@@ -1,4 +1,4 @@
-/* BMH — drug list: download once, then only the changes (v5.2, Dr Varun 29 Nov).
+/* BMH — drug list: download once, then only the changes (v5.4, Dr Varun 29 Nov).
  *
  * Before: every computer downloaded the whole drug list (2,390 drugs, ~420 KB) again each time ANY computer saved
  * it — and computers re-saved the whole list after merging it with their own older copy, so on 27 Nov the list
