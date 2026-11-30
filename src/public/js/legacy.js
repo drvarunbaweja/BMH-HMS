@@ -10017,6 +10017,14 @@ function openIPDPatient(id) {
       </div>
       <span class="badge ${p.status==='critical'?'bd-red':p.isNewborn?'bd-purple':'bd-green'}">${p.status==='critical'?'🔴 Critical':p.isNewborn?'👶 Newborn':'🟢 Stable'}</span>
     </div>
+    <div style="display:flex;gap:7px;flex-wrap:wrap;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--g5)">
+      <button class="btn btn-outline btn-sm" onclick="printIPDSummary('${p.id}')">🖨️ Print Summary</button>
+      <button class="btn btn-outline btn-sm" onclick="openIpdDischargeDetails('${p.id}')">Discharge Details</button>
+      <button class="btn btn-outline btn-sm" onclick="openIpdDischargeRx('${p.id}')">Rx at Discharge</button>
+        <button class="btn btn-gold btn-sm" onclick="dischargeActiveIPDPatient()">🏠 Discharge</button>
+      <button class="btn btn-outline btn-sm" onclick="openM('m-ipd-note')">+ Add Vitals / Note</button>
+      <button class="btn btn-gray btn-sm" onclick="openIPDWorkflow('${p.id}')">📋 Open Monitoring Sheet</button>
+    </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">
       <div style="background:rgba(26,60,110,.08);border:1px solid rgba(26,60,110,.18);border-radius:10px;padding:10px"><div style="font-size:9px;color:var(--g1);font-weight:800;text-transform:uppercase">Surgery / Procedure</div><div style="font-size:13px;font-weight:900;color:#1A3C6E">${otCase.procedure || p.surgery || p.type || '—'}</div></div>
       <div style="background:rgba(11,123,140,.08);border:1px solid rgba(11,123,140,.18);border-radius:10px;padding:10px"><div style="font-size:9px;color:var(--g1);font-weight:800;text-transform:uppercase">${p.dept === 'ophtho' ? 'Eye / Site' : 'Ward Type'}</div><div style="font-size:13px;font-weight:900;color:#0B7B8C">${p.dept === 'ophtho' ? (otCase.site || p.surgeryEye || '—') : (p.type || '—')}</div></div>
@@ -10051,37 +10059,13 @@ function openIPDPatient(id) {
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:14px">
       ${[['BP','bp','mmHg',lastVitals.bp,'ok'],['Pulse','pulse','bpm',lastVitals.pulse,parseInt(lastVitals.pulse)>100?'warn':'ok'],['Temp','temp','°C',lastVitals.temp,parseFloat(lastVitals.temp)>37.5?'warn':'ok'],['SpO2','spo2','%',lastVitals.spo2,parseInt(lastVitals.spo2)<95?'high':'ok'],['RR','rr','brpm',lastVitals.rr,'ok'],['Weight','weight','',lastVitals.weight || p.weight || '—','ok']].map(([l,k,u,v,cls])=>`<div style="background:var(--g6);border-radius:8px;padding:9px;text-align:center"><div style="font-size:9px;font-weight:800;color:var(--g1);text-transform:uppercase;letter-spacing:.4px">${l}</div><div style="font-size:17px;font-weight:900;margin-top:3px;color:${cls==='warn'?'var(--orange)':cls==='high'?'var(--red)':'#1a8c3c'}">${v||'—'}</div><div style="font-size:9px;color:var(--g1)">${u}</div></div>`).join('')}
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
-      <div style="background:var(--g6);border-radius:10px;padding:12px">
-        <div style="font-size:10px;font-weight:900;color:var(--bmh-blue);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Structured chart</div>
-        ${ipdChartSummary(p)}
-      </div>
-      <div style="background:var(--g6);border-radius:10px;padding:12px">
-        <div style="font-size:10px;font-weight:900;color:var(--bmh-blue);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Monitoring schedule</div>
-        ${(p.monitoringPlan || []).slice(0, 8).map(slot => `<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--g5);font-size:12px"><span>${new Date(slot.dueAt).toLocaleString('en-IN')}</span><strong style="color:${slot.status==='done' ? '#1a8c3c' : new Date(slot.dueAt).getTime() < Date.now() ? 'var(--red)' : 'var(--orange)'}">${slot.status === 'done' ? 'Recorded' : new Date(slot.dueAt).getTime() < Date.now() ? 'Overdue' : 'Due'}</strong></div>`).join('') || '<div style="color:var(--g1);font-size:12px">No schedule set.</div>'}
+    <div style="background:var(--g6);border-radius:10px;padding:12px;margin-bottom:4px">
+      <div style="font-size:10px;font-weight:900;color:var(--bmh-blue);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Monitoring schedule</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));column-gap:18px">
+        ${(p.monitoringPlan || []).slice(0, 12).map(slot => `<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--g5);font-size:12px"><span>${new Date(slot.dueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><strong style="color:${slot.status==='done' ? '#1a8c3c' : new Date(slot.dueAt).getTime() < Date.now() ? 'var(--red)' : 'var(--orange)'}">${slot.status === 'done' ? 'Recorded' : new Date(slot.dueAt).getTime() < Date.now() ? 'Overdue' : 'Due'}</strong></div>`).join('') || '<div style="color:var(--g1);font-size:12px">No schedule set.</div>'}
       </div>
     </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-      <div style="font-size:11px;font-weight:900;color:var(--bmh-blue);text-transform:uppercase;letter-spacing:.5px">Progress Notes</div>
-      <button class="btn btn-gold btn-xs" onclick="openM('m-ipd-note')">+ Add Vitals / Note</button>
-    </div>
-    <div id="ipd-notes-list">
-      ${(p.notes || []).map(n=>`<div style="background:var(--g6);border-radius:var(--rsm);padding:12px;margin-bottom:8px;border-left:3px solid var(--blue)">
-        <div style="font-size:11px;font-weight:900;color:var(--bmh-blue);margin-bottom:4px">${n.date} · ${n.time}</div>
-        ${n.vitals ? `<div style="font-size:10px;color:var(--g1);margin-bottom:6px">BP ${n.vitals.bp||'—'} · Pulse ${n.vitals.pulse||'—'} · Temp ${n.vitals.temp||'—'} · SpO2 ${n.vitals.spo2||'—'} · RR ${n.vitals.rr||'—'} · Pain ${n.vitals.pain||'—'}</div>` : ''}
-        ${n.medicine || n.dose ? `<div style="font-size:10px;color:#1a8c3c;margin-bottom:4px"><strong>Medicine / Injection:</strong> ${n.medicine||'—'} ${n.dose?`(${n.dose})`:''}</div>` : ''}
-        ${n.orders ? `<div style="font-size:10px;color:#8a4200;margin-bottom:4px"><strong>Doctor orders:</strong> ${n.orders}</div>` : ''}
-        <div style="font-size:12px;color:var(--tx3);line-height:1.7">${n.note}</div>
-        <div style="font-size:10px;color:var(--g1);margin-top:6px">👩‍⚕️ ${n.nurse} · 👨‍⚕️ ${n.doctor}</div>
-      </div>`).join('')}
-    </div>
-    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:12px">
-      <button class="btn btn-outline btn-sm" onclick="printIPDSummary('${p.id}')">🖨️ Print Summary</button>
-      <button class="btn btn-outline btn-sm" onclick="openIpdDischargeDetails('${p.id}')">Discharge Details</button>
-      <button class="btn btn-outline btn-sm" onclick="openIpdDischargeRx('${p.id}')">Rx at Discharge</button>
-        <button class="btn btn-gold btn-sm" onclick="dischargeActiveIPDPatient()">🏠 Discharge</button>
-      <button class="btn btn-gray btn-sm" onclick="openIPDWorkflow('${p.id}')">📋 Open Monitoring Sheet</button>
-    </div>`;
+`;
   renderIPDAlerts(p);
 }
 
