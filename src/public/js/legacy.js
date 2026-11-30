@@ -49645,7 +49645,87 @@ function fetchAttendanceRowsForReport() {
     return readAllLocalAttendanceRows();
   });
 }
+// Night duty and other shifts that cross midnight: every punch-in is paired with the next punch-out up to 18 hours later,
+// whichever day's record either was saved on. The shift belongs to the day of the punch-in, so an evening-to-morning
+// night duty counts its full hours on the evening's date, and a morning punch-out no longer sits on (and spoils) the
+// next day's record. Reports and prints only — the saved punches do not change.
+const BMH_ATT_MAX_SHIFT_MS = 18 * 3600 * 1000;
+function attendanceRepairShifts(rows) {
+  const ORDER = { in: 0, lunchOut: 1, lunchIn: 2, out: 3 };
+  const byUser = {};
+  (rows || []).forEach(function (r) {
+    if (!r) return;
+    const uk = String(r.userKey || attendanceSafeKey(r.username || r.employeeName || ''));
+    (byUser[uk] = byUser[uk] || []).push(r);
+  });
+  const result = [];
+  Object.keys(byUser).forEach(function (uk) {
+    const list = byUser[uk];
+    const evs = [];
+    list.forEach(function (r) {
+      const e = r.events || {};
+      ['in', 'lunchOut', 'lunchIn', 'out'].forEach(function (k) {
+        const t = e[k] && Date.parse(e[k].at || '');
+        if (t) evs.push({ k: k, t: t, ev: e[k], row: r });
+      });
+    });
+    evs.sort(function (a, b) { return a.t - b.t || ORDER[a.k] - ORDER[b.k]; });
+    const shifts = []; let cur = null;
+    evs.forEach(function (x) {
+      if (x.k === 'in') { if (cur) shifts.push(cur); cur = { in: x }; return; }
+      if (cur && x.t - cur.in.t <= BMH_ATT_MAX_SHIFT_MS) {
+        if (x.k === 'out') { cur.out = x; shifts.push(cur); cur = null; } else if (!cur[x.k]) cur[x.k] = x;
+        return;
+      }
+      if (cur) { shifts.push(cur); cur = null; }
+      const lone = {}; lone[x.k] = x; shifts.push(lone);
+    });
+    if (cur) shifts.push(cur);
+    const byDate = {};
+    shifts.forEach(function (sh) {
+      const a = sh.in || sh.out || sh.lunchOut || sh.lunchIn;
+      const d = localDateKey(new Date(a.t));
+      (byDate[d] = byDate[d] || []).push(sh);
+    });
+    const rowByDate = {};
+    list.forEach(function (r) { if (r.date) rowByDate[r.date] = r; });
+    const dates = {};
+    Object.keys(rowByDate).forEach(function (d) { dates[d] = 1; });
+    Object.keys(byDate).forEach(function (d) { dates[d] = 1; });
+    Object.keys(dates).forEach(function (d) {
+      const base = rowByDate[d] || Object.assign({}, list[0], { attendanceStatus: '', manualStatus: '', nightDuty: false });
+      const ss = byDate[d] || [];
+      const events = {}; let net = 0, lunch = 0, night = false, open = false, openAt = 0;
+      ss.forEach(function (sh) {
+        if (sh.in && (!events.in || sh.in.t < Date.parse(events.in.at))) events.in = sh.in.ev;
+        if (sh.out && (!events.out || sh.out.t > Date.parse(events.out.at))) events.out = sh.out.ev;
+        if (sh.lunchOut && !events.lunchOut) events.lunchOut = sh.lunchOut.ev;
+        if (sh.lunchIn && !events.lunchIn) events.lunchIn = sh.lunchIn.ev;
+        if (sh.in && sh.out) {
+          const l = sh.lunchOut && sh.lunchIn && sh.lunchIn.t > sh.lunchOut.t ? Math.round((sh.lunchIn.t - sh.lunchOut.t) / 60000) : 0;
+          const g = Math.round((sh.out.t - sh.in.t) / 60000);
+          net += Math.max(0, g - l); lunch += l;
+          if (localDateKey(new Date(sh.out.t)) !== d) night = true;
+        } else if (sh.in && !sh.out) { open = true; openAt = sh.in.t; }
+      });
+      const hadComplete = ss.some(function (sh) { return sh.in && sh.out; });
+      result.push(Object.assign({}, base, {
+        date: d, userKey: base.userKey || uk, events: events,
+        _shiftMins: net, _shiftLunch: lunch, _shiftOpen: open && !hadComplete, _shiftOpenAt: openAt, _nightShift: night
+      }));
+    });
+  });
+  return result;
+}
+function attendanceOutTimeText(row) {
+  const at = row && row.events && row.events.out && row.events.out.at;
+  if (!at) return formatAttendanceTime(at);
+  let t = formatAttendanceTime(at);
+  try { const od = localDateKey(new Date(at)); if (row.date && od !== row.date) t += ' (' + new Date(at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ')'; } catch (e) {}
+  return t;
+}
 function getFilteredAttendanceReportRows(rows) {
+  rows = attendanceRepairShifts(rows);
   const from = document.getElementById('att-rep-from')?.value || todayKey();
   const to = document.getElementById('att-rep-to')?.value || from;
   const centre = document.getElementById('att-rep-centre')?.value || '';
@@ -49803,6 +49883,7 @@ function attendanceStatusValue(row) {
   return ev.in || ev.out || ev.lunchIn || ev.lunchOut ? 'Present' : 'Absent';
 }
 function attendanceRowMinutes(row) {
+  if (row && typeof row._shiftMins === 'number') return { lunch: row._shiftLunch || 0, gross: row._shiftMins + (row._shiftLunch || 0), net: row._shiftMins };
   const ev = row?.events || {};
   const lunch = attendanceMinutesBetween(ev.lunchOut?.at, ev.lunchIn?.at);
   const gross = attendanceMinutesBetween(ev.in?.at, ev.out?.at);
@@ -49928,7 +50009,7 @@ function attendanceReportTableHtml(rows) {
       + '<td>' + formatAttendanceTime(ev.in?.at) + '</td>'
       + '<td>' + formatAttendanceTime(ev.lunchOut?.at) + '</td>'
       + '<td>' + formatAttendanceTime(ev.lunchIn?.at) + '</td>'
-      + '<td>' + formatAttendanceTime(ev.out?.at) + '</td>'
+      + '<td>' + attendanceOutTimeText(row) + '</td>'
       + '<td>' + attendanceDurationText(mins.lunch) + '</td>'
       + '<td><strong>' + attendanceDurationText(mins.net || mins.gross) + '</strong></td>'
       + '<td>' + escapeHtmlConsent(locStatus) + '</td>'
@@ -50018,7 +50099,7 @@ function attendanceIndividualPrintHtml(rows) {
     const ev = row.events || {};
     const mins = attendanceRowMinutes(row);
     const mk = attendanceDayMark(row);
-    return '<tr class="' + mk.cls + '"><td>' + (++sn) + '</td><td>' + escapeHtmlConsent(formatAttendanceDate(row.date)) + '</td><td>' + formatAttendanceTime(ev.in?.at) + '</td><td>' + formatAttendanceTime(ev.lunchOut?.at) + '</td><td>' + formatAttendanceTime(ev.lunchIn?.at) + '</td><td>' + formatAttendanceTime(ev.out?.at) + '</td><td>' + attendanceDurationText(mins.lunch) + '</td><td><strong>' + attendanceDurationText(mins.net || mins.gross) + '</strong></td><td class="rm">' + escapeHtmlConsent(mk.text) + '</td></tr>';
+    return '<tr class="' + mk.cls + '"><td>' + (++sn) + '</td><td>' + escapeHtmlConsent(formatAttendanceDate(row.date)) + '</td><td>' + formatAttendanceTime(ev.in?.at) + '</td><td>' + formatAttendanceTime(ev.lunchOut?.at) + '</td><td>' + formatAttendanceTime(ev.lunchIn?.at) + '</td><td>' + attendanceOutTimeText(row) + '</td><td>' + attendanceDurationText(mins.lunch) + '</td><td><strong>' + attendanceDurationText(mins.net || mins.gross) + '</strong></td><td class="rm">' + escapeHtmlConsent(mk.text) + '</td></tr>';
   }).join('');
   return '<!doctype html><html><head><meta charset="utf-8"><title>Attendance - ' + escapeHtmlConsent(emp.employeeName || 'Employee') + '</title><style>@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;font-size:9.5px}h1{font-size:17px;margin:0;color:#1A3C6E}.sub{font-size:11px;margin:3px 0 8px;color:#555}.top{display:grid;grid-template-columns:1.2fr .8fr;gap:8px;margin:8px 0}.box{border:1px solid #cfd8e3;padding:7px;border-radius:6px}.box b{color:#1A3C6E}table{width:100%;border-collapse:collapse}th{background:#1A3C6E;color:#fff;text-align:left;padding:4px;font-size:8.5px}td{border:1px solid #ddd;padding:3.5px;vertical-align:top}tr:nth-child(even){background:#f8fafc}tr.abs td{background:#fde2e2;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr.abs .rm{color:#b91c1c;font-weight:800}tr.short td{background:#fef3c7;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr.short .rm{color:#92400e;font-weight:800}.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:8px 0}.pill{border:1px solid #cfd8e3;border-radius:6px;padding:5px;font-size:9px}.pill strong{display:block;font-size:12px;color:#111}</style></head><body><h1>Baweja Hospital - Employee Attendance</h1><div class="sub">Period: ' + escapeHtmlConsent(formatAttendanceDate(from)) + ' to ' + escapeHtmlConsent(formatAttendanceDate(to)) + '</div><div class="top"><div class="box"><b>' + escapeHtmlConsent(emp.employeeName || emp.username || 'Employee') + '</b><br>' + escapeHtmlConsent([emp.role, emp.dept, emp.centre].filter(Boolean).join(' - ')) + '</div><div class="box"><b>Salary Calculation</b><br>Monthly salary: ' + attendanceMoneyText(calc.salary) + '<br>Payable days: ' + calc.payableDays + ' of ' + calc.days + '<br>Calculated payable: ' + attendanceMoneyText(calc.payable) + '</div></div><div class="summary"><div class="pill">Present<strong>' + calc.present + '</strong></div><div class="pill">Leave<strong>' + calc.leave + '</strong></div><div class="pill">Pay Without Leave<strong>' + calc.paidLeave + '</strong></div><div class="pill">Absent<strong>' + calc.absent + '</strong></div></div><table><thead><tr><th>S.No</th><th>Date</th><th>In</th><th>Lunch Out</th><th>Lunch In</th><th>Out</th><th>Lunch</th><th>Total Hours</th><th>Remarks</th></tr></thead><tbody>' + body + '</tbody></table><div class="sub">Month total: ' + attendanceDurationText(calc.total) + ' (' + attendanceHoursDecimal(calc.total) + ' hrs)</div></body></html>';
 }
@@ -50034,10 +50115,15 @@ function attendanceDayMark(row) {
   const worked = mins.net || mins.gross || 0;
   if (status === 'Absent') return { cls: 'abs', worked: 0, status: status, text: 'ABSENT' };
   if (status !== 'Present') return { cls: 'lv', worked: worked, status: status, text: status };
-  if (ev.in && !ev.out) return { cls: 'short', worked: 0, status: status, text: 'No punch-out', noOut: true };
+  if (ev.in && !ev.out) {
+    const since = row._shiftOpenAt || Date.parse(ev.in.at || '') || 0;
+    if (since && Date.now() - since < BMH_ATT_MAX_SHIFT_MS) return { cls: '', worked: 0, status: status, text: (row.nightDuty ? 'Night duty — ' : '') + 'on duty, not punched out yet' };
+    return { cls: 'short', worked: 0, status: status, text: 'No punch-out', noOut: true };
+  }
   if (!ev.in && ev.out) return { cls: 'short', worked: 0, status: status, text: 'No punch-in', noIn: true };
-  if (worked < BMH_ATT_FULL_DAY_MIN) return { cls: 'short', worked: worked, status: status, text: 'Less than 8 hrs (short by ' + attendanceDurationText(BMH_ATT_FULL_DAY_MIN - worked) + ')', under: true };
-  return { cls: '', worked: worked, status: status, text: 'OK' };
+  const nightTag = row._nightShift ? 'Night duty · ' : '';
+  if (worked < BMH_ATT_FULL_DAY_MIN) return { cls: 'short', worked: worked, status: status, text: nightTag + 'Less than 8 hrs (short by ' + attendanceDurationText(BMH_ATT_FULL_DAY_MIN - worked) + ')', under: true };
+  return { cls: '', worked: worked, status: status, text: row._nightShift ? 'Night duty · OK' : 'OK' };
 }
 function attendanceAllEmployeesPrintHtml(rows) {
   const from = document.getElementById('att-rep-from')?.value || todayKey();
@@ -50063,7 +50149,7 @@ function attendanceAllEmployeesPrintHtml(rows) {
       else if (m.status === 'Present') { present++; t.present++; t.mins += m.worked; if (m.cls === 'short') { short++; t.short++; } }
       else { other++; t.leave++; }
       const hrs = m.status === 'Present' && m.worked ? attendanceDurationText(m.worked) + (mins.lunch ? '<small> (lunch ' + attendanceDurationText(mins.lunch) + ')</small>' : '') : '—';
-      return '<tr class="' + m.cls + '"><td class="c">' + (i + 1) + '</td><td><b>' + esc(row.employeeName || row.username || 'Staff') + '</b></td><td class="c">' + esc(row.centre || '') + '</td><td class="c">' + (m.status === 'Absent' ? '—' : formatAttendanceTime(ev.in?.at)) + '</td><td class="c">' + (m.status === 'Absent' ? '—' : formatAttendanceTime(ev.out?.at)) + '</td><td class="c">' + hrs + '</td><td class="rm">' + esc(m.text) + '</td></tr>';
+      return '<tr class="' + m.cls + '"><td class="c">' + (i + 1) + '</td><td><b>' + esc(row.employeeName || row.username || 'Staff') + '</b></td><td class="c">' + esc(row.centre || '') + '</td><td class="c">' + (m.status === 'Absent' ? '—' : formatAttendanceTime(ev.in?.at)) + '</td><td class="c">' + (m.status === 'Absent' ? '—' : attendanceOutTimeText(row)) + '</td><td class="c">' + hrs + '</td><td class="rm">' + esc(m.text) + '</td></tr>';
     }).join('');
     return '<section class="pg"><div class="hd"><div><h1>Baweja Hospital — Staff Attendance</h1><div class="dt">' + esc(longDate(date)) + (centreSel ? ' · ' + esc(centreSel) : '') + '</div></div><div class="sum"><span>Staff <b>' + list.length + '</b></span><span class="g">Present <b>' + present + '</b></span><span class="r">Absent <b>' + absent + '</b></span><span class="a">Under 8 hrs / missing punch <b>' + short + '</b></span>' + (other ? '<span>Leave <b>' + other + '</b></span>' : '') + '</div></div>'
       + '<table><thead><tr><th class="c" style="width:7%">S.No</th><th style="width:24%">Name</th><th class="c" style="width:8%">Centre</th><th class="c" style="width:12%">Time In</th><th class="c" style="width:12%">Time Out</th><th class="c" style="width:15%">Total Hours</th><th style="width:22%">Remarks</th></tr></thead><tbody>' + (body || '<tr><td colspan="7" class="c">No staff for this date</td></tr>') + '</tbody></table>'
