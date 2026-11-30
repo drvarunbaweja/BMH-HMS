@@ -4,6 +4,9 @@
  *   • the reception recent-patients helper (306 MB) — for registration at reception; skipped in qr-decoder.js
  *   • appointments (16 MB) — not loaded on lab logins
  *   • the uploaded consent-form library (31 MB) — not downloaded on lab logins
+ *   • v6.0 (Dr Varun: "lab doesn't do any billing"): the billing record (financials, 11.5 MB), payment requests
+ *     (2 MB) and today's transactions — not loaded on lab logins. With the billing record never loaded, the lab
+ *     computer also never saves billing (the save waits for the shared record to arrive first).
  * Unchanged for the lab: lab orders, today's queue, patient details and past visits (the saved patient list every
  * computer keeps), add-patient search by BMSH ID / phone, writing results and sending them to the department.
  * A "lab login" = not an admin, not all-centre, and role Lab or the Lab module only. Every other login is unchanged.
@@ -22,7 +25,9 @@
     return String(u.role || '').trim().toLowerCase() === 'lab';
   }
   window.bmhIsLabOnlyLogin = isLabOnly;
-  var stats = window.BMH_LAB_LITE = { skippedAppointments: 0, skippedConsents: 0 };
+  var stats = window.BMH_LAB_LITE = { skippedAppointments: 0, skippedConsents: 0, skippedBilling: 0 };
+  // billing loaders: on lab logins they do nothing
+  var BILLING = ['loadBmhFinancials', 'startBmhFinancialsFirebaseSync', 'listenPayRequests', 'loadTodayTransactions'];
 
   function wrap() {
     var la = window.listenAppointments;
@@ -38,6 +43,12 @@
       };
       w2.__labLite = true; window.loadUploadedConsentsCache = w2;
     }
+    BILLING.forEach(function (name) {
+      var f = window[name];
+      if (typeof f !== 'function' || f.__labLite) return;
+      var w = function () { if (isLabOnly()) { stats.skippedBilling++; return; } return f.apply(this, arguments); };
+      w.__labLite = true; window[name] = w;
+    });
   }
   wrap();
   // recent-data.js (loaded before this file) replaces listenAppointments; wrap again once everything has loaded
