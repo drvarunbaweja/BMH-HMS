@@ -172,7 +172,7 @@
       }
       return boot();
     }).then(function () {
-      follow(); watchStamp(); return true;
+      follow(); watchStamp(); watchDeleted(); return true;
     });
     return READY;
   }
@@ -270,6 +270,8 @@
   }
   function current() { var rec = toRecord(M); markDelivered(); return snapOf(rec, ROOT); }
   var delT = null;
+  var lastExtraDeliver = 0;
+  function deliverOnce() { if (Date.now() - lastExtraDeliver < 60000) return; lastExtraDeliver = Date.now(); deliverSoon(); }
   function deliverSoon() {
     clearTimeout(delT);
     delT = setTimeout(function () {
@@ -279,32 +281,99 @@
     }, 300);
   }
 
-  // ── a save from the billing screens: send only what changed ──
-  function save(value, by) {
-    var v = { list: asList(value) }, changes = [], held = false, extra = false;
-    Object.keys(v).forEach(function (part) {
-      if (part === 'updatedAt' || part === 'updatedBy' || part === 'restoredFrom') return;
-      var np = splitPart(part, clone(v[part])), p = M.parts[part];
-      if (np.mode === 'rows' && (!p || p.mode === 'rows')) {
-        np.order.forEach(function (k) { if (!p || p.rows[k] == null || !same(p.rows[k], np.rows[k])) changes.push({ p: part, k: k, d: np.rows[k] }); });
-        if (p) {
-          if (p.order.some(function (k) { return p.rows[k] != null && np.rows[k] == null && !(DELIVERED[part] && DELIVERED[part][k]); })) extra = true;
-          var gone = p.order.filter(function (k) { return p.rows[k] != null && np.rows[k] == null && DELIVERED[part] && DELIVERED[part][k]; });
-          var n = partsCount(p);
-          if (gone.length && n >= 10 && gone.length > n * 0.5) {
-            held = true; stats.held++;
-            console.warn('[drug-delta] ' + part + ': ' + gone.length + ' of ' + n + ' rows missing from this save — not removed');
-          } else {
-            gone.forEach(function (k) { changes.push({ p: part, k: k, x: 1, d: p.rows[k] }); });
-          }
-        }
-      } else if (!p || !same(joinPart(p), joinPart(np))) {
-        if (p && p.mode === 'rows' && np.mode !== 'rows' && partsCount(p) >= 10 && (Array.isArray(v[part]) ? v[part].length : 0) < partsCount(p) * 0.5) {
-          held = true; stats.held++; return;
-        }
-        changes.push({ p: part, k: '*', d: joinPart(np) });
-      }
-    });
+  // ── a save from the drug screens: send only what really changed ──
+  // v5.x (30 Nov): the same drug can carry different _ids on different computers, and computers disagreed about
+  // which drugs were deleted, so drugs were removed and added back in turn (244 MB of notes on 30 Nov). Now:
+  //  • a drug is matched by trade + generic + department as well as by _id — another _id for the same drug is not
+  //    a change, and an edit is applied to the drug's existing _id;
+  //  • a drug is removed only when it is on the shared deleted-drug list (drugLibraryDeletedKeys, the list the
+  //    delete button fills), and a drug on that list is never added back;
+  //  • a save missing more than half of the list removes nothing (as before).
+  var SRV_DEL = [];
+  function localDeleted() {
+    var a = window._bmhDeletedDrugLibraryKeys;
+    if (!Array.isArray(a)) { try { a = JSON.parse(localStorage.getItem('bmh_deleted_drug_library_keys') || '[]'); } catch (e) { a = []; } }
+    var set = {}; (Array.isArray(a) ? a : []).forEach(function (k) { k = String(k || '').trim(); if (k) set[k] = 1; }); return set;
+  }
+  function serverDeleted() { var set = {}; SRV_DEL.forEach(function (k) { k = String(k || '').trim(); if (k) set[k] = 1; }); return set; }
+  // Drugs whose default dose/duration was just taken from a prescription saved on this computer.
+  var REMEMBERED = [];
+  function wrapRemember() {
+    var f = window.rememberRxLibraryFromRows;
+    if (typeof f !== 'function' || f.__drugDelta) return;
+    var w = function (deptKey, rows) {
+      var now = Date.now();
+      (Array.isArray(rows) ? rows : []).forEach(function (r) {
+        if (!r) return;
+        REMEMBERED.push({ t: now, trade: String(r.trade || r.brand || '').trim().toLowerCase(), generic: String(r.generic || r.name || '').trim().toLowerCase() });
+      });
+      REMEMBERED = REMEMBERED.filter(function (x) { return now - x.t < 120000; });
+      return f.apply(this, arguments);
+    };
+    w.__drugDelta = true;
+    window.rememberRxLibraryFromRows = w;
+  }
+  try { if (typeof document !== 'undefined' && document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wrapRemember); else setTimeout(wrapRemember, 0); } catch (e) {}
+  function justPrescribed(r) {
+    var now = Date.now(), tr = String(r.trade || '').trim().toLowerCase(), ge = String(r.generic || '').trim().toLowerCase();
+    return REMEMBERED.some(function (x) { return now - x.t < 120000 && ((x.trade && (x.trade === tr || x.trade === ge)) || (x.generic && (x.generic === ge || x.generic === tr))); });
+  }
+  // A changed drug is taken only if it is newer (edited in Settings) or was just prescribed on this computer.
+  // An older copy that a computer still keeps is not sent back.
+  function isNewer(r, srv) { return Number(r._updatedAt || 0) > Number((srv && srv._updatedAt) || 0); }
+  function delKey(r) { // the key the delete button uses
+    if (typeof window.getDrugLibraryIdentityKey === 'function') { try { return window.getDrugLibraryIdentityKey(r); } catch (e) {} }
+    return [String(r.trade || r.brand || r.name || '').trim().toLowerCase(), String(r.generic || r.name || r.trade || '').trim().toLowerCase()].join('|');
+  }
+  function drugKey(r) { return [String(r.trade || r.brand || r.name || '').trim().toLowerCase(), String(r.generic || r.name || r.trade || '').trim().toLowerCase(), String(r.dept || 'All').trim().toLowerCase()].join('|'); }
+  function sameDrug(a, b) { var x = Object.assign({}, a), y = Object.assign({}, b); delete x._id; delete y._id; delete x._updatedAt; delete y._updatedAt; return same(x, y); }
+  var delWatch = false;
+  function watchDeleted() {
+    if (delWatch) return; delWatch = true;
+    try { prev.on.call(db().ref('drugLibraryDeletedKeys'), 'value', function (sn) { var v = sn.val(); SRV_DEL = Array.isArray(v) ? v.filter(Boolean) : (v && typeof v === 'object' ? Object.values(v).filter(Boolean) : []); }, function () {}); } catch (e) {}
+  }
+  function save(value, by, tries) {
+    watchDeleted(); wrapRemember();
+    var changes = [], held = false, extra = false, skipped = 0, waitDel = false;
+    var LDEL = localDeleted(), SDEL = serverDeleted();
+    var np = splitPart(PART, clone(asList(value))), p = M.parts[PART];
+    if (np.mode === 'rows' && p && p.mode === 'rows') {
+      var srvByKey = {}, newByKey = {};
+      p.order.forEach(function (k) { var r = p.rows[k]; if (r != null) srvByKey[drugKey(r)] = k; });
+      np.order.forEach(function (k) { newByKey[drugKey(np.rows[k])] = k; });
+      np.order.forEach(function (k) {
+        var r = np.rows[k];
+        if (LDEL[delKey(r)]) { skipped++; return; }             // a deleted drug is never added back
+        var ek = p.rows[k] != null ? k : srvByKey[drugKey(r)];  // the same drug, by _id or by name + generic + department
+        if (ek == null) { changes.push({ p: PART, k: k, d: r }); return; } // a new drug
+        var cur = p.rows[ek];
+        if (sameDrug(cur, r)) { skipped++; return; }
+        if (!isNewer(r, cur) && !justPrescribed(r)) { skipped++; return; } // an older copy: not sent back
+        var upd = clone(r); upd._id = cur._id;
+        if (!isNewer(r, cur)) upd._updatedAt = Date.now(); // stamped so every computer takes the new default
+        changes.push({ p: PART, k: ek, d: upd });
+      });
+      var gone = p.order.filter(function (k) {
+        var r = p.rows[k]; if (r == null || np.rows[k] != null) return false;
+        if (newByKey[drugKey(r)]) return false;                // still there under another _id
+        if (LDEL[delKey(r)] && !SDEL[delKey(r)]) { waitDel = true; return false; } // just deleted here: removed once the shared list has it
+        if (!(LDEL[delKey(r)] && SDEL[delKey(r)])) { extra = true; return false; } // not deleted: kept
+        return true;
+      });
+      var n = partsCount(p);
+      if (gone.length && n >= 10 && gone.length > n * 0.5) { held = true; stats.held++; console.warn('[drug-delta] ' + gone.length + ' of ' + n + ' drugs missing from this save — not removed'); }
+      else gone.forEach(function (k) { changes.push({ p: PART, k: k, x: 1, d: p.rows[k] }); });
+    } else if (!p || !same(joinPart(p), joinPart(np))) {
+      if (p && p.mode === 'rows' && np.mode !== 'rows' && partsCount(p) >= 10 && asList(value).length < partsCount(p) * 0.5) { held = true; stats.held++; }
+      else changes.push({ p: PART, k: '*', d: joinPart(np) });
+    }
+    stats.skipped = (stats.skipped || 0) + skipped;
+    if (waitDel && (tries || 0) < 3) setTimeout(function () { start().then(function () { save(value, by, (tries || 0) + 1); }); }, 5000);
+    if (!changes.length) {               // nothing new: nothing is written (the screens' meta stamp is skipped too)
+      lastSaveAt = Date.now(); stats.noWrite = (stats.noWrite || 0) + 1;
+      if (held || extra) deliverOnce();
+      return Promise.resolve();
+    }
     var key = newKey(), t = Date.now();
     changes.forEach(function (c) {
       applyRow(c.p, c.k, c.x ? null : c.d, !!c.x, key);
