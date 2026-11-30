@@ -17,12 +17,19 @@
   var INVEST = /\boct\b|hvf|fundus|biomet|visual\s*field|perimetry|\bcbc\b|\bhb\b|thyroid|lipid|\blab\b|investigation|diagnostic|\berg\b|\bvep\b|\beeg\b|\becg\b|topograph|specular|pachymetry|gonioscopy|b-?\s*scan|ultra\s*sound|\busg\b|\bscan\b|\bffa\b|\bicg\b|angiograph|schirmer|tbut|aberrometry|i\.?\s*o\.?\s*l\.?\s*master|iol\s*master|lenstar|pentacam|\bubm\b|x-?ray|blood|urine|culture|\btest\b|psychology\s*testing/i;
   var SURGERY = /surgery|surgical|cataract|phaco|pmics|\bsics\b|\biol\b|implantation|vitrectomy|\bicl\b|collamer|keratoplasty|trabeculectomy|pterygium|\bdcr\b|dacryo|ptosis|squint|strabismus|\blscs\b|caesar|c-?\s*section|hysterectomy|laparoscop|hysteroscop|cerclage|delivery|myomectomy|tubectomy|tubal\s*ligation|\bot\s*charges|theatre\s*charges|buckle|retinal\s*detachment/i;
   var IVT = /intravitreal|\bivt\b|anti[\s-]*vegf|ranibizumab|bevacizumab|avastin|aflibercept|eylea|faricimab|brolucizumab|ozurdex|accentrix|razumab/i;
-  var OTHER = /certificate|\bfile\b|card\s*charge|\badvance|refund|deposit|balance\s*payment/i;
+  var OTHER = /certificate|\bfile\b|card\s*charge|\badvances?\b|refund|deposit|balance\s*payment/i; // \"advance\" the payment, not \"Advanced Monofocal IOL\"
+  // Settings → Charges: an empty window copy must not hide the real list
+  function chargeRows() {
+    var a = [], b = [];
+    try { a = Array.isArray(window.CHARGES_DATA) ? window.CHARGES_DATA : []; } catch (e) {}
+    try { b = (typeof CHARGES_DATA !== 'undefined' && Array.isArray(CHARGES_DATA)) ? CHARGES_DATA : []; } catch (e) {}
+    return b.length >= a.length ? b : a;
+  }
   function low(s) { return String(s == null ? '' : s).trim(); }
   function norm(s) { return low(s).toLowerCase().replace(/[-–—:+()\/]/g, ' ').replace(/\s+/g, ' ').trim(); }
   var idx = null, idxN = -1, memo = {};
   function index() {
-    var rows = []; try { rows = (window.CHARGES_DATA || (typeof CHARGES_DATA !== 'undefined' ? CHARGES_DATA : [])) || []; } catch (e) { rows = []; }
+    var rows = chargeRows();
     if (idx && idxN === rows.length) return idx;
     idx = {}; idxN = rows.length; memo = {};
     rows.forEach(function (r) {
@@ -121,7 +128,6 @@
   // main charges ("36+3 weeks"); if it still can't tell, the name is left as it is. Nothing saved changes.
   var DEPT_CATS = { ophtho: /^eye/i, obg: /^obg/i, skin: /^skin/i, psych: /^psych/i };
   function deptKey(d) { try { return normalizeDeptKeyForQueue(d || ''); } catch (e) { return String(d || '').toLowerCase(); } }
-  function chargeRows() { try { return (window.CHARGES_DATA || (typeof CHARGES_DATA !== 'undefined' ? CHARGES_DATA : [])) || []; } catch (e) { return []; } }
   function labelOne(name, dept, parentHint) {
     var n = low(name); if (!n) return n;
     var p = low(parentHint);
