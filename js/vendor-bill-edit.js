@@ -169,16 +169,25 @@
     Array.prototype.forEach.call(document.querySelectorAll('#pg-billing .ptab[onclick*="\'vendors\'"]'), function (t) { t.style.display = ok ? '' : 'none'; });
     if (!ok) { var p = document.getElementById('inv-vendor'); if (p) p.style.display = 'none'; }
   }
+  // Expenses & Ledger (moved here from Inventory): admin logins only
+  function expensesAllowed() { try { return typeof isAdminUser === 'function' ? !!isAdminUser() : !!(CURRENT_USER && CURRENT_USER.isAdmin); } catch (e) { return false; } }
+  window.bmhExpensesAllowed = expensesAllowed;
+  function applyExpensesAccess() {
+    var ok = expensesAllowed();
+    Array.prototype.forEach.call(document.querySelectorAll('#pg-billing .ptab[onclick*="\'expenses\'"]'), function (t) { t.style.display = ok ? '' : 'none'; });
+    if (!ok) { var p = document.getElementById('inv-ocr'); if (p) p.style.display = 'none'; }
+  }
   var origSwitch = window.bmhBillingTabSwitch;
   if (typeof origSwitch === 'function') {
     window.bmhBillingTabSwitch = function (el, mode) {
       if (mode === 'vendors' && !vendorsAllowed()) { toast('Vendor bills are not available for this login', 'w'); mode = 'current'; el = document.querySelector('#pg-billing .ptab'); }
-      var r = origSwitch.call(this, el, mode); applyVendorsAccess(); return r;
+      if (mode === 'expenses' && !expensesAllowed()) { toast('Expenses & Ledger is for admin logins only', 'w'); mode = 'current'; el = document.querySelector('#pg-billing .ptab'); }
+      var r = origSwitch.call(this, el, mode); applyVendorsAccess(); applyExpensesAccess(); return r;
     };
   }
   var origNav = window.nav;
-  if (typeof origNav === 'function') window.nav = function () { var r = origNav.apply(this, arguments); try { applyVendorsAccess(); } catch (e) {} return r; };
-  setInterval(function () { try { if (document.getElementById('pg-billing') && document.getElementById('pg-billing').classList.contains('active')) applyVendorsAccess(); } catch (e) {} }, 3000);
+  if (typeof origNav === 'function') window.nav = function () { var r = origNav.apply(this, arguments); try { applyVendorsAccess(); applyExpensesAccess(); } catch (e) {} return r; };
+  setInterval(function () { try { if (document.getElementById('pg-billing') && document.getElementById('pg-billing').classList.contains('active')) { applyVendorsAccess(); applyExpensesAccess(); } } catch (e) {} }, 3000);
 
   // ── each vendor's bills by bill date, oldest first ──
   var origGroups = window.bmhVendorBillGroups;

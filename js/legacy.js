@@ -13130,7 +13130,7 @@ function bmhPostPatientAdvanceFromBilling(opts) {
 }
 window.bmhPostPatientAdvanceFromBilling = bmhPostPatientAdvanceFromBilling;
 function bmhBillingTabSwitch(el, mode) {
-  window._bmhBillingTab = mode === 'search' ? 'search' : mode === 'vendors' ? 'vendors' : 'current';
+  window._bmhBillingTab = mode === 'search' ? 'search' : mode === 'vendors' ? 'vendors' : mode === 'expenses' ? 'expenses' : 'current';
   document.querySelectorAll('#pg-billing > .ptabs .ptab').forEach(function (t) { t.classList.remove('active'); });
   if (el) el.classList.add('active');
 
@@ -13141,6 +13141,13 @@ function bmhBillingTabSwitch(el, mode) {
   if (tabNew)    { tabNew.style.display    = window._bmhBillingTab === 'current'  ? '' : 'none'; tabNew.classList.toggle('active',    window._bmhBillingTab === 'current'); }
   if (tabHist)   { tabHist.style.display   = window._bmhBillingTab === 'search'   ? '' : 'none'; tabHist.classList.toggle('active',   window._bmhBillingTab === 'search'); }
   if (tabVendor) { tabVendor.style.display = window._bmhBillingTab === 'vendors'  ? '' : 'none'; tabVendor.classList.toggle('active', window._bmhBillingTab === 'vendors'); }
+  const tabExp    = document.getElementById('inv-ocr');
+  if (tabExp)    { tabExp.style.display    = window._bmhBillingTab === 'expenses' ? '' : 'none'; tabExp.classList.toggle('active',    window._bmhBillingTab === 'expenses'); }
+  if (window._bmhBillingTab === 'expenses') {
+    try { bmhRenderExpenseList(); } catch (e) {}
+    try { bmhRenderLedgerBody(); } catch (e) {}
+    return;
+  }
 
   if (window._bmhBillingTab === 'vendors') {
     bmhOnVendorTabOpen();
@@ -47402,7 +47409,8 @@ function rxQuickSearch(val) {
   targetDd.innerHTML = rxQuickPickList.map((item, i) => {
     if (item.kind === 'settings') {
       const d = item.d;
-      return `<div onmousedown="event.preventDefault();selectRxQuickPick(${i})" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--g5)" onmouseover="this.style.background='var(--blue-lt)'" onmouseout="this.style.background=''">
+      return `<div onmousedown="event.preventDefault();selectRxQuickPick(${i})" style="position:relative;padding:8px 12px;padding-right:52px;cursor:pointer;border-bottom:1px solid var(--g5)" onmouseover="this.style.background='var(--blue-lt)'" onmouseout="this.style.background=''">
+        <button type="button" class="bmh-rx-drug-del" title="Delete this drug from the drug list" onmousedown="event.preventDefault();event.stopPropagation();bmhRxQuickDeleteDrug(${i})" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:#fff;color:#b42318;border:1px solid #f1b5b0;border-radius:6px;font-size:10.5px;font-weight:800;padding:3px 7px;cursor:pointer">Del</button>
         <div style="font-size:10px;font-weight:800;color:var(--green);text-transform:uppercase">Settings</div>
         <div style="font-size:13px;font-weight:900;color:#1A3C6E">${d.trade}</div>
         <div style="font-size:10.5px;color:var(--g1);font-style:italic">${d.generic ? '('+d.generic+')' : ''}</div>
@@ -47431,6 +47439,38 @@ function selectRxQuickPick(i) {
   if (dd) dd.style.display = 'none';
   addRxFromQuick();
 }
+
+// "Del" on a drug in the prescription search list: asks once, then removes it from the drug list (same as deleting it
+// in Settings → Drug Library). Drugs already added to this prescription stay as they are.
+function bmhRxQuickDeleteDrug(i) {
+  const item = rxQuickPickList[i];
+  if (!item || !item.d) return;
+  const d = item.d;
+  const name = String(d.trade || d.brand || d.name || 'this drug').trim();
+  const extra = d.generic ? ' (' + d.generic + ')' : '';
+  if (!window.confirm('Delete "' + name + '"' + extra + ' from the drug list?\n\nIt will no longer come up when searching, for all logins.')) return;
+  let idx = Array.isArray(DRUG_LIBRARY) ? DRUG_LIBRARY.indexOf(d) : -1;
+  if (idx < 0 && Array.isArray(DRUG_LIBRARY)) {
+    const key = getDrugLibraryIdentityKey(d);
+    idx = DRUG_LIBRARY.findIndex(function (row) { return getDrugLibraryIdentityKey(row) === key; });
+  }
+  markDeletedDrugLibraryKey(d);
+  if (idx >= 0) {
+    const row = DRUG_LIBRARY[idx];
+    DRUG_LIBRARY.splice(idx, 1);
+    let tplChanged = false;
+    try { tplChanged = removeDrugRowsFromRxTemplates(row); } catch (e) {}
+    saveDrugLibraryToStorage();
+    if (tplChanged) { try { saveRxTemplatesToStorage(); } catch (e) {} }
+  }
+  invalidateDrugSearchPoolCache();
+  try { if (document.getElementById('set-drugs-list')) renderSettingsDrugs(); } catch (e) {}
+  showToast('"' + name + '" deleted from the drug list ✓', 's');
+  const inp = getActiveRxQuickSearchInput();
+  rxQuickSearch(inp ? inp.value : '');
+  try { if (inp) inp.focus(); } catch (e) {}
+}
+window.bmhRxQuickDeleteDrug = bmhRxQuickDeleteDrug;
 
 function selectRxQuickDrug(idx) {
   const lib = typeof DRUG_LIBRARY_FULL !== 'undefined' ? DRUG_LIBRARY_FULL : [];
