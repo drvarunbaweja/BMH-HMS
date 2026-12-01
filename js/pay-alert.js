@@ -17,6 +17,7 @@
     var c = centre();
     return list.filter(function (r) {
       if (!r || r.status !== 'pending') return false;
+      if (typeof window.bmhIsCashlessRequest === 'function' && window.bmhIsCashlessRequest(r)) return false; // insurer pays later: nothing to collect
       try { return isTodayReceptionPayRequest(r, { centre: c }); } catch (e) { return true; }
     });
   }
