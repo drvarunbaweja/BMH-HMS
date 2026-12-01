@@ -210,11 +210,12 @@
   }
 
   // ── computers still on the old version: they write only the whole record ──
-  var foreignT = null;
+  var foreignT = null, LATEST_T = null, rootSetAt = 0;
   function watchStamp() {
     prev.on.call(db().ref(META + '/updatedAt'), 'value', function (s) {
       var t = s.val(); if (!t) return;
-      if (KNOWN_T[String(t)]) return; // (not compared by time: computer clocks differ)
+      LATEST_T = String(t);
+      if (KNOWN_T[String(t)]) { clearTimeout(foreignT); return; } // (not compared by time: computer clocks differ)
       clearTimeout(foreignT);
       // give its change note (if it came from an updated computer) time to arrive; spread computers out
       foreignT = setTimeout(function () { checkForeign(t); }, 4000 + Math.floor(Math.random() * 6000));
@@ -222,6 +223,9 @@
   }
   function checkForeign(t) {
     if (KNOWN_T[String(t)]) return;
+    // v7.3: the stamp has since moved on to one from an updated computer (its whole list replaced the one behind
+    // this stamp), so there is nothing to merge — no whole-list download
+    if (LATEST_T && LATEST_T !== String(t) && KNOWN_T[LATEST_T]) { stats.foreignSkipped = (stats.foreignSkipped || 0) + 1; return; }
     stats.foreign++;
     firebase.database.Query.prototype.once.call(db().ref(ROOT), 'value').then(function (snap) {
       if (KNOWN_T[String(t)]) return;
@@ -444,11 +448,13 @@
   };
   R.set = function (value, onComplete) {
     var p0 = pathOf(this);
-    if (p0 === META && lastSaveAt && Date.now() - lastSaveAt < 15000) { // already written with the list
+    // v7.3: the screens write this stamp straight after the list, before save() has run — so the list set is noted at once
+    if (p0 === META && ((lastSaveAt && Date.now() - lastSaveAt < 15000) || (rootSetAt && Date.now() - rootSetAt < 15000))) { // already written with the list
       if (typeof onComplete === 'function') onComplete(null);
       return Promise.resolve();
     }
     if (p0 !== ROOT || !value || typeof value !== 'object' || !useDelta()) return prev.set.apply(this, arguments);
+    rootSetAt = Date.now();
     var self = this, rawArgs = arguments;
     var p = start().then(function () { return save(value, value.updatedBy); }, function (err) {
       console.warn('[drug-delta] start failed; saving the whole record as before', err);
