@@ -429,6 +429,7 @@
       r.override = ov && ov.amount != null && ov.amount !== '' ? Number(ov.amount) : null;
       r.mark = data.marks && data.marks[r.id] || null;
       // an amount entered by hand where no bill or claim was found: counted as paid for this case (Paid column, totals)
+      if (r.override != null && r.override > 0 && r.cls === 'none' && ov && ov.via === 'tpa') { r.claim = r.override; r.claimStatus = 'pending'; r.insurer = r.insurer || ov.ins || 'TPA'; r.cls = 'cashless'; }
       if (r.override != null && r.override > 0 && r.cls === 'none') { r.paid = r.override; r.manualPaid = true; r.paidItems.push('Amount entered by hand'); r.cls = 'paid'; }
       if (r.override != null && r.override > 0 && r.cls === 'ins-noclaim') { r.claim = r.override; r.claimStatus = 'pending'; r.cls = 'cashless'; }
     });
@@ -1191,7 +1192,14 @@
     var r = findRow(id), el = document.getElementById('pg-amt-' + id);
     if (!r || !el) return;
     var curV = r.override != null ? r.override : caseValue(r);
-    el.innerHTML = '<input type="number" min="0" step="100" id="pg-amt-in-' + id + '" value="' + Math.round(curV || 0) + '" style="width:90px;padding:2px 4px"> '
+    var saved = (G.data.amounts || {})[id] || {};
+    var sch0 = saved.ins || schemeOf(r);
+    var viaTpa = saved.via ? saved.via === 'tpa' : !!sch0;
+    el.innerHTML = '<select id="pg-amt-via-' + id + '" onchange="var t=this.value===\'tpa\';document.getElementById(\'pg-amt-ins-' + id + '\').style.display=t?\'\':\'none\';document.getElementById(\'pg-amt-in-' + id + '\').placeholder=t?\'Amount claimed\':\'Amount paid\'" style="padding:2px 4px;font-size:11.5px">'
+      + '<option value="tpa"' + (viaTpa ? ' selected' : '') + '>TPA / Cashless — amount claimed</option><option value="paid"' + (viaTpa ? '' : ' selected') + '>Paid by patient</option></select> '
+      + '<input type="text" id="pg-amt-ins-' + id + '" list="pg-amt-ins-list" placeholder="Insurer (ECHS…)" value="' + esc(sch0 || 'ECHS') + '" style="width:110px;padding:2px 4px;' + (viaTpa ? '' : 'display:none') + '">'
+      + '<datalist id="pg-amt-ins-list"><option value="ECHS"></option><option value="CGHS"></option><option value="PMJAY"></option><option value="Star Health"></option><option value="Bajaj Allianz"></option><option value="HDFC Ergo"></option><option value="ICICI Lombard"></option><option value="Niva Bupa"></option><option value="Care Health"></option><option value="Medi Assist"></option></datalist> '
+      + '<input type="number" min="0" step="100" id="pg-amt-in-' + id + '" placeholder="' + (viaTpa ? 'Amount claimed' : 'Amount paid') + '" value="' + Math.round(curV || 0) + '" style="width:90px;padding:2px 4px"> '
       + '<button type="button" class="btn btn-gold btn-xs" onclick="bmhPracticeGrowth.saveAmount(\'' + id + '\')">Save</button> '
       + (r.override != null ? '<button type="button" class="btn btn-outline btn-xs" onclick="bmhPracticeGrowth.saveAmount(\'' + id + '\',true)">Use found amount</button> ' : '')
       + '<button type="button" class="btn btn-outline btn-xs" onclick="bmhPracticeGrowth.refresh()">✕</button>';
@@ -1202,11 +1210,16 @@
     var inp = document.getElementById('pg-amt-in-' + id);
     var v = clear ? null : Math.round(Number(inp && inp.value));
     if (!clear && !(v >= 0)) { toast('Enter an amount', 'w'); return; }
+    var via = (document.getElementById('pg-amt-via-' + id) || {}).value || 'paid';
+    var ins = String((document.getElementById('pg-amt-ins-' + id) || {}).value || '').trim();
+    if (!clear && via === 'tpa' && !ins) { toast('Enter the insurer / scheme (e.g. ECHS)', 'w'); return; }
     try {
       var ref = dbRef('practiceGrowth/amounts/' + id);
-      (clear ? ref.remove() : ref.set({ amount: v, by: who(), at: new Date().toISOString() })).then(function () {
-        if (clear) delete G.data.amounts[id]; else G.data.amounts[id] = { amount: v };
-        return syncClaim(id, clear ? 0 : v);
+      var rec = { amount: v, via: via, ins: via === 'tpa' ? ins : '', by: who(), at: new Date().toISOString() };
+      (clear ? ref.remove() : ref.set(rec)).then(function () {
+        if (clear) delete G.data.amounts[id]; else G.data.amounts[id] = rec;
+        // TPA / Cashless: the claimed amount goes to TPA / Cashless dues; paid by patient: no claim (an earlier one is cancelled)
+        return syncClaim(id, clear || via !== 'tpa' ? 0 : v, via === 'tpa' ? ins : '');
       }).then(function (claimMsg) {
         toast(clear ? 'Amount reset to what was found' : ('Amount saved ✓' + (claimMsg ? ' · ' + claimMsg : '')), 's');
         rebuild();
@@ -1223,9 +1236,11 @@
     if (/echs/i.test(n)) return 'ECHS'; if (/cghs/i.test(n)) return 'CGHS'; if (/pmjay|ayushman/i.test(n)) return 'PMJAY';
     return n;
   }
-  function syncClaim(id, v) {
+  function syncClaim(id, v, chosen) {
     var r = findRow(id); if (!r) return Promise.resolve('');
-    var sch = schemeOf(r); if (!sch) return Promise.resolve('');
+    var sch = chosen ? (/echs/i.test(chosen) ? 'ECHS' : /cghs/i.test(chosen) ? 'CGHS' : /pmjay|ayushman/i.test(chosen) ? 'PMJAY' : chosen) : schemeOf(r);
+    if (!sch && !(v > 0)) sch = 'cancel-only';
+    if (!sch) return Promise.resolve('');
     var cid = 'TPAPG-' + String(id).replace(/[^A-Za-z0-9_-]/g, '');
     var own = (G.data.pr || []).filter(function (p) { return p && p.id === cid; })[0];
     if (r.claimFromRequest && !own) return Promise.resolve(''); // a claim is already on record for this surgery
