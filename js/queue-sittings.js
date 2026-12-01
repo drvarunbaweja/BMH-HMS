@@ -28,7 +28,28 @@
   var DEPT_LABEL = { ophtho: 'Eye', obg: 'OBG', psych: 'Neuropsychiatry', skin: 'Skin' };
   var CHARGE_CATS = { ophtho: /^eye/i, obg: /^obg/i, psych: /^psych/i, skin: /^skin/i };
 
-  function famOf(name) { var t = String(name || ''); for (var i = 0; i < FAMS.length; i++) if (FAMS[i][1].test(t)) return FAMS[i][0]; return ''; }
+  function famRx(name) { var t = String(name || ''); for (var i = 0; i < FAMS.length; i++) if (FAMS[i][1].test(t)) return FAMS[i][0]; return ''; }
+  // 🔁 Sittings tick in Settings → Charges: a ticked item counts as sittings, an unticked one (sittings:false) never does
+  function chargeRowsAll() { try { var w = window.CHARGES_DATA, l = (typeof CHARGES_DATA !== 'undefined') ? CHARGES_DATA : null; return (Array.isArray(l) && (!Array.isArray(w) || l.length >= w.length) ? l : w) || []; } catch (e) { return window.CHARGES_DATA || []; } }
+  function norm(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  var flagCache = { n: -1, sig: '', map: {} };
+  function flags() {
+    var rows = chargeRowsAll(), sig = rows.length + ':' + rows.filter(function (r) { return r && r.sittings != null; }).length;
+    if (flagCache.sig === sig) return flagCache.map;
+    var m = {}; rows.forEach(function (r) { if (r && r.name && r.sittings != null) m[norm(r.name)] = r.sittings === true; });
+    flagCache = { sig: sig, map: m }; return m;
+  }
+  function slug(t) { return norm(t).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'x'; }
+  function famOf(name) {
+    var n = norm(name), m = flags(), hit = null, hitName = '';
+    if (Object.prototype.hasOwnProperty.call(m, n)) { hit = m[n]; hitName = n; }
+    else Object.keys(m).forEach(function (k) { if (k.length >= 3 && n.indexOf(k) === 0 && k.length > hitName.length) { hit = m[k]; hitName = k; } });
+    if (hit === false) return '';
+    var rx = famRx(name);
+    if (rx) return rx;
+    return hit === true ? 'c_' + slug(hitName) : '';
+  }
+  window.bmhChargeNeedsSittings = function (row) { if (!row) return false; if (row.sittings === true) return true; if (row.sittings === false) return false; return !!famRx(row.name); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function dk(d) { try { return normalizeDeptKeyForQueue(d || ''); } catch (e) { return String(d || '').toLowerCase(); } }
   function dayKey(v) { if (!v) return ''; try { var k = localDateKey(v); if (k) return k; } catch (e) {} var m = String(v).match(/^(\d{4}-\d{2}-\d{2})/); return m ? m[1] : ''; }
@@ -92,7 +113,7 @@
       (byFam[fam] = byFam[fam] || {})[day] = String(l.desc);
       if (day === t && !todayFam) { todayFam = fam; todayName = String(l.desc); }
     });
-    if (!todayFam) return null;
+    if (!todayFam) return dueFor(p, dept, byFam, t);
     var key = planKey(p.bmhId, dept, todayFam), pl = plan(key) || {}, d0 = defaults(dept, todayFam);
     var planned = Math.max(1, Math.min(30, Number(pl.planned) || d0.planned));
     var gap = Math.max(1, Math.min(365, Number(pl.gap) || d0.gap));
@@ -112,14 +133,55 @@
       planned: planned, gap: gap, extra: extra, days: course, done: done, nextNo: nextNo, complete: complete, nextDay: nextDay, booked: booked, plan: pl };
   }
 
+  // Patient back for the next sitting (not charged yet today): show the course they are on when today is near the
+  // due date (from a week / a third of the gap before it) or near their booked sitting appointment, until 4 gaps
+  // have passed. Nothing is booked from this; booking happens once the sitting is charged.
+  function courseOf(days, gap, t) {
+    var limit = Math.max(120, gap * 4), course = [];
+    for (var i = days.length - 1; i >= 0; i--) { if (course.length && daysBetween(days[i], course[0]) > limit) break; course.unshift(days[i]); }
+    return course;
+  }
+  function bookedApt(pl, no) {
+    var id = pl && pl.booked && pl.booked[no]; if (!id) return null;
+    try { return ((typeof APPOINTMENTS !== 'undefined' ? APPOINTMENTS : window.APPOINTMENTS) || []).find(function (a) { return a && (a._key === id || a.id === id); }) || null; } catch (e) { return null; }
+  }
+  function dueFor(p, dept, byFam, t) {
+    var best = null;
+    Object.keys(byFam).forEach(function (fam) {
+      var days = Object.keys(byFam[fam]).filter(function (d) { return d < t; }).sort(); if (!days.length) return;
+      var last = days[days.length - 1];
+      if (!best || last > best.last) best = { fam: fam, days: days, last: last, name: byFam[fam][last] };
+    });
+    if (!best) return null;
+    var key = planKey(p.bmhId, dept, best.fam), pl = plan(key) || {}, d0 = defaults(dept, best.fam);
+    var planned = Math.max(1, Math.min(30, Number(pl.planned) || d0.planned));
+    var gap = Math.max(1, Math.min(365, Number(pl.gap) || d0.gap));
+    var extra = Math.max(-20, Math.min(20, Number(pl.extra) || 0));
+    var course = courseOf(best.days, gap, t);
+    if (daysBetween(best.last, t) > Math.max(120, gap * 4)) return null;
+    var done = Math.max(1, course.length + extra);
+    if (done >= planned) return null;
+    var nextNo = done + 1, apt = bookedApt(pl, nextNo);
+    var dueDay = (apt && (apt.date || apt.apptDate)) || notSunday(addDays(best.last, gap));
+    var early = Math.max(7, Math.round(gap / 3));
+    if (daysBetween(t, dueDay) > early) return null; // too early — not here for the sitting
+    return { mode: 'due', key: key, dept: dept, fam: best.fam, name: String(pl.name || '').trim() || best.name, chargeName: best.name,
+      planned: planned, gap: gap, extra: extra, days: course, done: done, nextNo: nextNo, complete: false, dueDay: dueDay,
+      nextDay: notSunday(addDays(t, gap)), booked: (pl.booked && pl.booked[nextNo]) || '', aptBooked: !!apt, plan: pl };
+  }
+
   // ── automatic booking of the next sitting (once per sitting, claimed with a transaction) ──
   var booking = {};
   function aptDeptOk(a, dept) { return dk(a.dept || '') === dept; }
   function maybeBook(p, s) {
-    if (!s || s.complete || s.booked || booking[s.key + s.nextNo] || !db() || !me()) return;
+    if (!s || s.mode === 'due' || s.complete || s.booked || booking[s.key + s.nextNo] || !db() || !me()) return;
     booking[s.key + s.nextNo] = 1;
     var aptId = 'A' + Date.now() + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
     var slot = db().ref('sittingPlans/' + s.key + '/booked/' + s.nextNo);
+    // the patient already has an appointment in this department on that day: use it, never book a second one
+    var dup = null;
+    try { if (typeof window.bmhFindDuplicateAppointment === 'function') dup = window.bmhFindDuplicateAppointment({ bmhId: p.bmhId, date: s.nextDay, dept: s.dept, doctor: p.assignedDoctor || p.doctor || '' }); } catch (e) {}
+    if (dup) { var dupId = String(dup._key || dup.id || ''); if (dupId) slot.transaction(function (cur) { return cur ? undefined : dupId; }, function () {}); return; }
     slot.transaction(function (cur) { return cur ? undefined : aptId; }, function (err, committed) {
       if (err || !committed) return;
       var doctor = p.assignedDoctor || p.doctor || (me() && me().name) || '';
@@ -131,7 +193,7 @@
         status: 'booked', source: 'sittings', sittingKey: s.key, sittingNo: s.nextNo, appointmentMode: 'In person',
         bookedAt: new Date().toISOString(), bookedBy: (me() && (me().name || me().username)) || '' };
       db().ref('appointments/' + aptId).set(apt).then(function () {
-        try { if (Array.isArray(window.APPOINTMENTS) && !APPOINTMENTS.some(function (a) { return a && a.id === aptId; })) APPOINTMENTS.push(Object.assign({ _key: aptId }, apt)); } catch (e) {}
+        try { if (Array.isArray(APPOINTMENTS) && !APPOINTMENTS.some(function (a) { return a && a.id === aptId; })) APPOINTMENTS.push(Object.assign({ _key: aptId }, apt)); } catch (e) {}
       }).catch(function () { slot.set(null).catch(function () {}); });
     });
   }
@@ -141,7 +203,7 @@
     db().ref('sittingPlans/' + s.key + '/booked/' + s.nextNo).once('value').then(function (snap) { var id = snap.val(); if (id) moveBookedId(s, String(id), newDay, cancel); }).catch(function () {});
   }
   function moveBookedId(s, id, newDay, cancel) {
-    var a = null; try { a = (window.APPOINTMENTS || []).find(function (x) { return x && (x.id === id || x._key === id); }); } catch (e) {}
+    var a = null; try { a = (typeof APPOINTMENTS !== 'undefined' ? APPOINTMENTS : (window.APPOINTMENTS || [])).find(function (x) { return x && (x.id === id || x._key === id); }); } catch (e) {}
     if (a && /done|seen|arrived|completed|cancel/i.test(String(a.status || ''))) return;
     if (cancel) {
       db().ref('appointments/' + id).update({ status: 'cancelled', cancelledReason: 'No more sittings planned', updatedAt: new Date().toISOString() }).catch(function () {});
@@ -163,6 +225,14 @@
   function blockHtml(p, s) {
     var rk = s.key; ROWS[rk] = { p: p, s: s };
     var next = s.complete ? '<b style="color:#1a8c3c">all ' + s.planned + ' done ✅</b>' : 'next ' + esc(fmt(s.nextDay)) + ' 📅';
+    if (s.mode === 'due') {
+      var dd = daysBetween(s.dueDay, today());
+      var when = dd === 0 ? 'due today' : dd > 0 ? 'due ' + esc(fmt(s.dueDay)) + ' (' + dd + 'd late)' : 'due ' + esc(fmt(s.dueDay));
+      return '<div class="bmh-qsit" style="margin-left:10px;padding-left:12px;border-left:2px solid #f3d48a;min-width:0">'
+        + '<div style="font-weight:800;font-size:15px;line-height:1.05;white-space:nowrap;color:#1a3c6e;max-width:330px;overflow:hidden;text-overflow:ellipsis" title="' + esc(s.name) + '">' + esc(s.name) + '</div>'
+        + '<div style="font-size:11px;color:var(--g1);white-space:nowrap;margin-top:1px">' + dotsHtml(s.done, s.planned) + ' <b style="color:#b45309">Sitting ' + s.nextNo + ' of ' + s.planned + ' ' + when + '</b>' + (s.aptBooked ? ' 📅' : '') + '</div>'
+        + '<div style="margin-top:2px;font-size:11px;white-space:nowrap"><a href="javascript:void(0)" onclick="event.stopPropagation();bmhQueueSittingsEdit(\'' + esc(rk) + '\')" style="font-weight:800;color:var(--bmh-blue)">✏️ Name / sittings / gap</a></div></div>';
+    }
     return '<div class="bmh-qsit" style="margin-left:10px;padding-left:12px;border-left:2px solid #cfe6d6;min-width:0">'
       + '<div style="font-weight:800;font-size:15px;line-height:1.05;white-space:nowrap;color:#1a3c6e;max-width:330px;overflow:hidden;text-overflow:ellipsis" title="' + esc(s.name) + '">' + esc(s.name) + '</div>'
       + '<div style="font-size:11px;color:var(--g1);white-space:nowrap;margin-top:1px">' + dotsHtml(s.done, s.planned) + ' <b style="color:#1a8c3c">' + Math.min(s.done, s.planned) + ' of ' + s.planned + ' today</b> · ' + next + '</div>'
@@ -204,6 +274,10 @@
   function closeBox() { var o = document.getElementById('bmh-qsit-ov'); if (o) o.remove(); }
   function nextText(s, planned, gap, extra) {
     var done = Math.max(1, s.days.length + extra);
+    if (s.mode === 'due') {
+      if (done >= planned) return 'All ' + planned + ' sittings are done — nothing more will be booked.';
+      return 'Sitting ' + (done + 1) + ' of ' + planned + ' is due ' + esc(fmtLong(s.dueDay)) + '. Once it is charged today, sitting ' + (done + 2 <= planned ? (done + 2) + ' is booked for <b>' + esc(fmtLong(notSunday(addDays(today(), gap)))) + '</b>' : 'this is the last one — nothing more is booked') + '.';
+    }
     if (done >= planned) return 'This is the last planned sitting (' + Math.min(done, planned) + ' of ' + planned + ') — no further appointment is booked.';
     var day = notSunday(addDays(today(), gap)), doc = (s.row && (s.row.assignedDoctor || s.row.doctor)) || '';
     return 'Sitting ' + (done + 1) + ' of ' + planned + ' → <b>' + esc(fmtLong(day)) + '</b>' + (doc ? ' with ' + esc(doc) : '') + ' (moves to Monday if it falls on a Sunday)';
@@ -221,7 +295,7 @@
     var inp = 'width:100%;box-sizing:border-box;padding:7px 9px;border:1.5px solid #cbd5e1;border-radius:7px;font-size:13px';
     ov.innerHTML = '<div style="background:#fff;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:16px 18px;width:min(480px,94vw);max-height:84vh;overflow:auto" onclick="event.stopPropagation()">'
       + '<div style="font-size:15px;font-weight:900;color:#1A3C6E">✏️ Sittings — ' + esc(p.name || '') + ' <span style="font-family:var(--mono);font-size:11px;color:var(--bmh-teal)">' + esc(p.bmhId) + '</span></div>'
-      + '<div style="font-size:11.5px;color:#555;margin:2px 0 4px">' + esc(DEPT_LABEL[s.dept] || s.dept) + ' · charged today: ' + esc(s.chargeName) + '</div>'
+      + '<div style="font-size:11.5px;color:#555;margin:2px 0 4px">' + esc(DEPT_LABEL[s.dept] || s.dept) + (s.mode === 'due' ? ' · last sitting ' + esc(fmt(s.days[s.days.length - 1] || '')) + ' (' + esc(s.chargeName) + ')' : ' · charged today: ' + esc(s.chargeName)) + '</div>'
       + '<label style="' + lab + '">Procedure / sitting name (from ' + esc(DEPT_LABEL[s.dept] || '') + ' charges)</label>'
       + '<input id="bmh-qsit-name" style="' + inp + '" autocomplete="off" value="' + esc(s.name) + '">'
       + '<div id="bmh-qsit-dd" style="border:1.5px solid #1a56db;border-radius:7px;margin-top:2px;font-size:12px;max-height:170px;overflow:auto;display:none"></div>'
@@ -266,7 +340,7 @@
         plans[s.key] = Object.assign({}, plans[s.key] || {}, patch);
         // a sitting already booked for the next number: move it to the new date (or cancel if no more are planned)
         var done = Math.max(1, s.days.length + extra);
-        if (done + 1 === s.nextNo) {
+        if (s.mode !== 'due' && done + 1 === s.nextNo) {
           if (done >= planned) moveBooked(s, '', true);
           else if (gap !== s.gap || name !== s.name || planned !== s.planned) moveBooked(Object.assign({}, s, { name: name, planned: planned }), notSunday(addDays(today(), gap)));
         }
