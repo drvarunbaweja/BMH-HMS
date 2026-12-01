@@ -13939,10 +13939,39 @@ function bmhHandleBillPrintingChoice(bill, choice) {
   if (printChoice === 'bill' || printChoice === 'both') bmhPrintSavedBill(bill);
   if (printChoice === 'receipt' || printChoice === 'both') bmhPrintReceiptFromBill(bill);
 }
+// Repeated receipt check (v8.2): before a bill's payment is saved, look for a receipt already saved for the same
+// patient in the last 30 minutes with the same amount or the same service, and ask before saving another one.
+function bmhRecentSameReceipt(bmhId, billData) {
+  const now = Date.now(), want = Number(billData?.amountReceived || billData?.patientPays || 0);
+  const splitAmts = (Array.isArray(billData?.paymentSplits) ? billData.paymentSplits : []).map(function (s) { return Number(s?.amount || 0); }).filter(function (n) { return n > 0; });
+  const amts = splitAmts.length ? splitAmts.concat([want]) : [want];
+  let label = '';
+  try { label = String(bmhGetPrimaryBillLineLabel(bmhId, billData?.items || []) || '').toLowerCase().trim(); } catch (e) {}
+  if (!(want > 0) && !splitAmts.length) return null;
+  const pool = (Array.isArray(TRANSACTIONS) ? TRANSACTIONS : []).concat(Array.isArray(window.TRANSACTIONS) && window.TRANSACTIONS !== TRANSACTIONS ? window.TRANSACTIONS : []);
+  const rows = pool.filter(function (t) {
+    if (!t || String(t.bmhId || '') !== String(bmhId) || t.voided || t.collected === false) return false;
+    const amt = Number(t.amount || 0); if (!(amt > 0)) return false;
+    const at = new Date(t.date || t.createdAt || 0).getTime(); if (!(at > 0) || now - at > 30 * 60000 || at > now + 60000) return false;
+    const svc = String(t.service || t.for || '').toLowerCase().trim();
+    return amts.indexOf(amt) >= 0 || (label && svc && (svc === label || svc.indexOf(label) === 0 || label.indexOf(svc) === 0));
+  }).sort(function (a, b) { return new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt); });
+  return rows[0] || null;
+}
+function bmhConfirmNotRepeatReceipt(bmhId, billData) {
+  const t = bmhRecentSameReceipt(bmhId, billData);
+  if (!t) return true;
+  const mins = Math.max(0, Math.round((Date.now() - new Date(t.date || t.createdAt).getTime()) / 60000));
+  return window.confirm('⚠️ A receipt has already been saved for ' + (t.patient || bmhId) + ' ' + (mins < 1 ? 'just now' : mins + ' min ago') + ':\n\n'
+    + '₹' + Number(t.amount || 0).toLocaleString('en-IN') + ' · ' + (t.mode || '') + ' · ' + (t.service || '') + (t.time ? ' · ' + t.time : '')
+    + '\n\nSaving again will make a second receipt and count the money twice.\n\nPress OK only if this is a separate payment.');
+}
+window.bmhRecentSameReceipt = bmhRecentSameReceipt;
 async function bmhSaveBillToRtdbOnly() {
   const bmhId = document.getElementById('bmh-bill-pt-select')?.value || window._bmhSelectedBillPatient;
   if (!bmhId) { showToast('Select a patient first', 'w'); return; }
   const billData = bmhBuildBillPayloadFromUi(bmhId, { status: 'saved-rtdb' });
+  if (!bmhConfirmNotRepeatReceipt(bmhId, billData)) { showToast('Not saved — the earlier receipt stands', 'i'); return; }
   const savedBill = bmhSaveBillRecordToRtdb(billData);
   const pt = (window.PATIENTS || []).find(function (p) { return p.bmhId === bmhId; });
   bmhRecordBillingCollection(savedBill, billData, pt);
@@ -13987,6 +14016,7 @@ async function bmhSaveAndPrintBill() {
   if (!bmhId) { showToast('Select a patient first', 'w'); return; }
   const pt = (window.PATIENTS || []).find(function (p) { return p.bmhId === bmhId; });
   if (!pt) { showToast('Patient not found in patient list', 'w'); return; }
+  if (!bmhConfirmNotRepeatReceipt(bmhId, bmhBuildBillPayloadFromUi(bmhId, { status: 'finalized' }))) { showToast('Not saved — the earlier receipt stands', 'i'); return; }
 
   // Set button busy state
   window._bmhBillSaveInFlight = true;
