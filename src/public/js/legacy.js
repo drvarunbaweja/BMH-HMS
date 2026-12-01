@@ -14800,7 +14800,7 @@ function renderTpaPage() {
   set('tpa-total-received', received);
   set('tpa-total-pending', pending);
   set('tpa-total-rejected', rejected);
-  body.innerHTML = claims.length ? claims.map(function (r) {
+  const rowHtml = function (r) {
     const receivedAmt = r.receivedAmount != null ? (Number(r.receivedAmount) || 0) : (TRANSACTIONS || []).filter(function (t) { return t.bmhId === r.bmhId && t.collected !== false && !t.voided && isInsuranceLikeMode(t.mode || t.ins || ''); }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     const cashlessLine = Number(r.cashlessApprovedAmount || r.claimedAmount || 0) || 0;
     const approvedAmt = Math.max(Number(r.approvedAmount) || 0, cashlessLine);
@@ -14816,7 +14816,44 @@ function renderTpaPage() {
       <td style="font-weight:900;color:${pendingAmt > 0 ? 'var(--orange)' : 'var(--green)'}">₹${pendingAmt.toLocaleString('en-IN')}</td>
       <td><span class="badge ${r.status === 'pending' ? 'bd-orange' : r.status === 'rejected' ? 'bd-red' : 'bd-green'}">${r._synthetic ? 'pending' : (r.status || 'pending')}</span></td>
     </tr>`;
+  };
+  // ECHS claims in two sections (OPD / Surgery), other insurers in a third; each opens and closes with a click
+  const isEchs = function (r) { return /echs/i.test(String(r.ins || '') + ' ' + String(r.mode || '')); };
+  const isSurgClaim = function (r) {
+    const txt = String(r.procedure || '') + ' ' + String(r.for || '') + ' ' + String(r.diagnosis || '');
+    let head = '';
+    try { head = bmhReportHead(r.procedure || r.for || ''); } catch (e) {}
+    if (head === 'surgery' || head === 'procedure') return true;
+    if (/surg|iol|pmics|phaco|cataract|implant|inject|intravitreal|lscs|caesar|deliver|vitrect|trab|yag|laser|ipl|package|\bot\b/i.test(txt)) return true;
+    if (head === 'consultation' || head === 'investigation' || head === 'medicine') return false;
+    return (Number(r.cashlessApprovedAmount || r.claimedAmount || r.amount) || 0) >= 5000;
+  };
+  const groups = [
+    { key: 'echs-opd', title: 'ECHS — OPD', rows: [] },
+    { key: 'echs-surg', title: 'ECHS — Surgery', rows: [] },
+    { key: 'other', title: 'Other TPA / Insurance', rows: [] }
+  ];
+  claims.forEach(function (r) { (isEchs(r) ? (isSurgClaim(r) ? groups[1] : groups[0]) : groups[2]).rows.push(r); });
+  let openState = {};
+  try { openState = JSON.parse(localStorage.getItem('bmh_tpa_groups_open') || '{}') || {}; } catch (e) {}
+  const money = function (n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); };
+  body.innerHTML = claims.length ? groups.filter(function (g) { return g.rows.length; }).map(function (g) {
+    const open = !!openState[g.key];
+    const claimedT = g.rows.reduce(function (s, r) { return s + (Number(r.cashlessApprovedAmount || r.claimedAmount) || 0); }, 0);
+    const pendingT = g.rows.reduce(function (s, r) {
+      const approved = Math.max(Number(r.approvedAmount) || 0, Number(r.cashlessApprovedAmount || r.claimedAmount || 0) || 0);
+      return s + Math.max(0, approved - (Number(r.receivedAmount) || 0));
+    }, 0);
+    return `<tr style="cursor:pointer;background:var(--blue-lt,#e8f0fe)" onclick="bmhToggleTpaGroup('${g.key}')"><td colspan="9" style="padding:10px 12px;font-weight:900;color:var(--bmh-blue);font-size:13px">${open ? '▾' : '▸'} ${g.title} <span style="font-weight:700;color:var(--g1);font-size:11.5px;margin-left:8px">${g.rows.length} case${g.rows.length === 1 ? '' : 's'} · claimed ${money(claimedT)} · pending ${money(pendingT)}</span></td></tr>`
+      + (open ? g.rows.map(rowHtml).join('') : '');
   }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--g1);padding:20px">No TPA / cashless cases yet</td></tr>';
+}
+function bmhToggleTpaGroup(key) {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('bmh_tpa_groups_open') || '{}') || {}; } catch (e) {}
+  st[key] = !st[key];
+  try { localStorage.setItem('bmh_tpa_groups_open', JSON.stringify(st)); } catch (e) {}
+  renderTpaPage();
 }
 function bmhRemoveChargeLine(bmhId, lineId) {
   const arr = window.BMH_PATIENT_CHARGES[bmhId]; if (!arr) return;
