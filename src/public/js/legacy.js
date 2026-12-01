@@ -42498,11 +42498,13 @@ function renderChargesList() {
         return parentHtml + childRows.map((c,i)=>{
         const gIdx = CHARGES_DATA.indexOf(c);
         const disabled = editable ? '' : 'disabled';
-        return `<div style="display:grid;grid-template-columns:96px 1fr 90px 90px 40px;gap:5px;padding:4px 8px;border-bottom:1px solid var(--g5);align-items:center;font-size:11.5px">
+        const sitOn = (typeof window.bmhChargeNeedsSittings === 'function') ? window.bmhChargeNeedsSittings(c) : c.sittings === true;
+        return `<div style="display:grid;grid-template-columns:96px 1fr 90px 90px 74px 40px;gap:5px;padding:4px 8px;border-bottom:1px solid var(--g5);align-items:center;font-size:11.5px">
           ${editable ? `<select style="font-size:10px;padding:4px 6px;border-radius:6px;border:1px solid var(--g4);font-weight:800;background:#fff" onchange="updateChargeKindAt(${gIdx},this.value)">${['procedure','surgery','investigation','lab','consultation'].map(function (kind) { return '<option value="' + kind + '"' + (String(c.kind || '').toLowerCase() === kind ? ' selected' : '') + '>' + kind.toUpperCase() + '</option>'; }).join('')}</select>` : `<span class="badge bd-gray" style="font-size:9px">${(c.kind || c.cat || '').toString().replace(/</g,'&lt;')}</span>`}
           <input type="text" value="${c.name}" style="font-size:11.5px;font-weight:600" onchange="CHARGES_DATA[${gIdx}].name=this.value;saveChargesToFirebase().then(function(){showToast('Saved ✓','s');})" ${disabled}>
           <input type="number" value="${c.chd}" style="font-size:12px;font-weight:800;color:var(--bmh-blue);text-align:right" onchange="CHARGES_DATA[${gIdx}].chd=parseInt(this.value);CENTRE_CHARGES.CHD[CHARGES_DATA[${gIdx}].name]=parseInt(this.value);saveChargesToFirebase().then(function(){showToast('Saved ✓','s');})" ${disabled}>
           <input type="number" value="${c.rpr}" style="font-size:12px;font-weight:800;color:#8a4200;text-align:right" onchange="CHARGES_DATA[${gIdx}].rpr=parseInt(this.value);CENTRE_CHARGES.RPR[CHARGES_DATA[${gIdx}].name]=parseInt(this.value);saveChargesToFirebase().then(function(){showToast('Saved ✓','s');})" ${disabled}>
+          <label title="Tick if this procedure is done in sittings — the patient then shows sittings (green lights) in My Patient Queue" style="display:flex;align-items:center;gap:4px;font-size:10px;font-weight:800;color:${sitOn ? '#1a8c3c' : 'var(--g1)'};cursor:${editable ? 'pointer' : 'default'};white-space:nowrap"><input type="checkbox" ${sitOn ? 'checked' : ''} ${disabled} onchange="bmhSetChargeSittings(${gIdx},this.checked)" style="width:14px;height:14px;margin:0">🔁 Sittings</label>
           ${editable ? `<button class="btn btn-xs btn-gray" title="Delete charge" onclick="deleteChargeAt(${gIdx})">✕</button>` : '<span></span>'}
         </div>`;
       }).join(''); }).join('')}
@@ -42511,6 +42513,19 @@ function renderChargesList() {
   refreshChargeModalSuggestions();
   renderAllDeptSendBars && renderAllDeptSendBars();
 }
+// 🔁 Sittings tick in Settings → Charges (v8.1): marks a procedure as done in sittings (true), or not (false) for one
+// that would otherwise be picked up by its name (IPL, laser hair reduction, PRP …).
+function bmhSetChargeSittings(idx, on) {
+  const row = CHARGES_DATA[idx];
+  if (!row) return;
+  if (!isCurrentUserAdmin() && !canEditChargeCategory(row.cat)) { showToast('You can edit charges only for your own department', 'w'); renderChargesList(); return; }
+  row.sittings = !!on;
+  saveChargesToFirebase().then(function () {
+    renderChargesList();
+    showToast('"' + (row.name || 'Charge') + '" ' + (on ? 'marked as done in sittings ✓' : 'no longer counted as sittings ✓'), 's');
+  }).catch(function () { showToast('Save failed. Please retry.', 'e'); });
+}
+window.bmhSetChargeSittings = bmhSetChargeSittings;
 function editChargeHeading(idx) {
   const row = CHARGES_DATA[idx];
   if (!row) return;
