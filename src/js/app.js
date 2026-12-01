@@ -968,7 +968,7 @@ window._loginUser = async function () {
   const errEl    = document.getElementById('lg-err')
 
   if (!email || !password) {
-    if (errEl) { errEl.textContent = 'Please enter your email and password.'; errEl.style.display = 'block' }
+    if (errEl) { errEl.textContent = 'Please enter your username and password.'; errEl.style.display = 'block' }
     return
   }
   if (errEl) errEl.style.display = 'none'
@@ -985,20 +985,38 @@ window._loginUser = async function () {
     isHospitalManagedEmail ||
     isDefaultManagedPassword
 
-  if (shouldUseLegacyFirst && typeof window.loginUser === 'function') {
+  const saveRemember = () => {
     try {
-      window.loginUser()
+      if (remember) localStorage.setItem(SAVED_LOGIN_KEY, JSON.stringify({ email, password }))
+      else localStorage.removeItem(SAVED_LOGIN_KEY)
+    } catch (_) { /* ignore */ }
+  }
+  const resetBtn = () => { if (btn) { btn.textContent = 'Sign In →'; btn.disabled = false } }
+  // The username check can need the database (logins whose password was changed in Settings), which takes a moment
+  // on a phone: wait for it to sign in or say why not, instead of deciding at once that it failed.
+  const waitLegacy = (ms) => new Promise(resolve => {
+    const t0 = Date.now()
+    const iv = setInterval(() => {
       const gate = document.getElementById('login-gate')
-      const legacySucceeded = !gate || gate.style.display === 'none'
-      if (legacySucceeded) {
-        try {
-          if (remember) localStorage.setItem(SAVED_LOGIN_KEY, JSON.stringify({ email, password }))
-          else localStorage.removeItem(SAVED_LOGIN_KEY)
-        } catch (_) { /* ignore */ }
-        if (btn) { btn.textContent = 'Sign In →'; btn.disabled = false }
-        return
-      }
-    } catch (_) { /* noop */ }
+      if (!gate || gate.style.display === 'none') { clearInterval(iv); resolve('ok'); return }
+      if (errEl && errEl.style.display === 'block' && errEl.textContent) { clearInterval(iv); resolve('err'); return }
+      if (Date.now() - t0 > ms) { clearInterval(iv); resolve('timeout') }
+    }, 150)
+  })
+  let legacyTried = false
+  if (shouldUseLegacyFirst && typeof window.loginUser === 'function') {
+    legacyTried = true
+    if (errEl) { errEl.textContent = ''; errEl.style.display = 'none' }
+    let result = 'err'
+    try { window.loginUser(); result = await waitLegacy(15000) } catch (_) { result = 'err' }
+    if (result === 'ok') { saveRemember(); resetBtn(); return }
+    if (!looksLikeEmail) {
+      // a username is never sent to the email sign-in (that is what showed "Invalid email address")
+      if (result === 'timeout' && errEl) { errEl.textContent = 'The server is taking too long — check the internet connection and try again.'; errEl.style.display = 'block' }
+      resetBtn()
+      return
+    }
+    if (errEl) { errEl.textContent = ''; errEl.style.display = 'none' }
   }
 
   try {
@@ -1013,7 +1031,7 @@ window._loginUser = async function () {
     // watchAuthState below will handle the rest
   } catch {
     try {
-      if (typeof window.loginUser === 'function') {
+      if (!legacyTried && typeof window.loginUser === 'function') {
         window.loginUser()
         const gate = document.getElementById('login-gate')
         const legacySucceeded = !gate || gate.style.display === 'none'
