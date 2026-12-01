@@ -29058,6 +29058,14 @@ function filterRcByDept(dept) {
   window._rcDeptFilter = dept;
   renderReceptionPage && renderReceptionPage();
 }
+// ECHS / CGHS / TPA / cashless requests: the insurer pays later, so reception has nothing to collect from the patient
+function bmhIsCashlessRequest(r) {
+  if (!r) return false;
+  if (/^TPA/.test(String(r.id || ''))) return true;
+  if (/tpa pre-auth|practice growth/i.test(String(r.from || ''))) return true;
+  try { return isInsuranceLikeMode(r.mode || '') || (!r.mode && !!r.ins && isInsuranceLikeMode(r.ins)); } catch (e) { return false; }
+}
+window.bmhIsCashlessRequest = bmhIsCashlessRequest;
 function renderDeptSummary() {
   const el = document.getElementById('rc-dept-summary-list'); if(!el) return;
   const today = localDateKey(new Date());
@@ -29082,7 +29090,9 @@ function renderDeptSummary() {
     let dPRs = todayPRs.filter(function (r) { return getReceptionPayRequestDeptKey(r) === d.k; });
     if (onlyPending) dPRs = dPRs.filter(function (r) { return r.status === 'pending'; });
     if(!dPRs.length) return '';
-    const pending = dPRs.filter(r=>r.status==='pending');
+    const pending = dPRs.filter(r=>r.status==='pending' && !bmhIsCashlessRequest(r));
+    const cashless = dPRs.filter(r=>r.status==='pending' && bmhIsCashlessRequest(r));
+    const cashlessAmt = cashless.reduce((s,r)=>s+(Number(r.amount)||0),0);
     const paid = dPRs.filter(r=>r.status==='paid');
     const pendAmt = pending.reduce((s,r)=>s+r.amount,0);
     const paidAmt = paid.reduce((s,r)=>s+r.amount,0);
@@ -29092,10 +29102,11 @@ function renderDeptSummary() {
         <span style="font-size:18px">${d.icon}</span>
         <div style="flex:1">
           <div style="font-weight:900;font-size:13px;color:${d.color}">${d.l}</div>
-          <div style="font-size:10.5px;color:var(--g1)">${pending.length} pending · ${paid.length} cleared</div>
+          <div style="font-size:10.5px;color:var(--g1)">${pending.length} pending · ${paid.length} cleared${cashless.length ? ' · ' + cashless.length + ' cashless' : ''}</div>
         </div>
         <div style="text-align:right">
           ${pendAmt>0?`<div style="font-size:14px;font-weight:900;color:var(--orange)">₹${pendAmt.toLocaleString('en-IN')} due</div>`:''}
+          ${cashlessAmt>0?`<div style="font-size:11px;color:var(--blue);font-weight:800">₹${cashlessAmt.toLocaleString('en-IN')} cashless (claimed, not collected)</div>`:''}
           ${paidAmt>0?`<div style="font-size:11px;color:#1a8c3c;font-weight:700">₹${paidAmt.toLocaleString('en-IN')} paid</div>`:''}
         </div>
         ${hasSurgery?`<button class="btn btn-orange btn-xs" onclick="printSurgeryPack('${d.k}')">📋 Surgery Pack</button>`:''}
@@ -29113,7 +29124,7 @@ function renderDeptSummary() {
               <div style="font-size:10.5px;color:var(--g1)">${r.for||'—'} · ${r.from||'Doctor'}</div>
             </div>
             <div style="font-weight:900;font-size:13px;color:${r.status==='paid'?'#1a8c3c':'var(--orange)'}">₹${r.amount.toLocaleString('en-IN')}</div>
-            ${r.status==='pending'?`<select id="pay-mode-${String(r.id || '').replace(/[^a-z0-9]/gi,'')}" style="height:28px;border:1px solid var(--g4);border-radius:6px;padding:0 6px;font-size:10.5px;background:#fff">
+            ${r.status==='pending' && bmhIsCashlessRequest(r)?`<span style="font-size:10px;background:rgba(26,86,219,.1);color:var(--blue);padding:3px 8px;border-radius:10px;font-weight:800" title="Cashless — the insurer / scheme pays later; nothing to collect from the patient">🏦 ${escapeHtmlConsent(String(r.ins || r.mode || 'Cashless'))} — cashless, reimbursed later</span>`:r.status==='pending'?`<select id="pay-mode-${String(r.id || '').replace(/[^a-z0-9]/gi,'')}" style="height:28px;border:1px solid var(--g4);border-radius:6px;padding:0 6px;font-size:10.5px;background:#fff">
               <option value="Cash"${isInsuranceLikeMode(r.mode || r.ins || '') ? '' : ' selected'}>Cash</option>
               <option value="UPI"${String(r.mode || '').toLowerCase()==='upi' ? ' selected' : ''}>UPI</option>
               <option value="Credit Card"${String(r.mode || '').toLowerCase()==='credit card' ? ' selected' : ''}>Credit Card</option>
@@ -39530,11 +39541,11 @@ function patientHasTodayQueueRecoveryEvidence(p, todayKeyLocal) {
   })) return true;
   if ((TRANSACTIONS || []).some(function (txn) {
     if (!txn || ids.indexOf(String(txn.bmhId || '').trim()) < 0) return false;
-    if (Number(txn.amount || 0) < 0) return false;
+    if (Number(txn.amount || 0) < 0 || bmhQueueEvidenceSkipTxn(txn)) return false;
     return localDateKey(txn.date || txn.createdAt || txn.ts || txn.updatedAt) === day;
   })) return true;
   if ((PAY_REQUESTS || []).some(function (pr) {
-    if (!pr || ids.indexOf(String(pr.bmhId || '').trim()) < 0) return false;
+    if (!pr || ids.indexOf(String(pr.bmhId || '').trim()) < 0 || bmhQueueEvidenceSkipPr(pr)) return false;
     return localDateKey(pr.date || pr.createdAt || pr.updatedAt) === day;
   })) return true;
   return (bmhGetSavedBillsForHistory ? (bmhGetSavedBillsForHistory() || []) : (window.BMH_SAVED_BILLS || [])).some(function (bill) {
@@ -39610,6 +39621,23 @@ function repairPatientQueueStampFromRecoveryEvidence(p, todayKeyLocal) {
     window.patchPatientFirestore(p.bmhId, patch).catch(function () {});
   }
 }
+// Not a sign of a visit today: TPA / cashless claims and their insurance receipts (a claim can be entered or edited
+// on any day), cancelled receipts and requests, and patient-share entries made from the TPA form.
+function bmhQueueEvidenceSkipTxn(txn) {
+  if (!txn) return true;
+  if (txn.voided || txn.collected === false) return true;
+  if (/^TPAR/.test(String(txn.id || '')) || txn.tpaClaimId) return true;
+  return false;
+}
+function bmhQueueEvidenceSkipPr(pr) {
+  if (!pr) return true;
+  const st = String(pr.status || '').toLowerCase();
+  if (st === 'cancelled' || st === 'void' || st === 'removed') return true;
+  if (/^TPA/.test(String(pr.id || '')) || /^PRPS/.test(String(pr.id || ''))) return true;
+  if (/tpa pre-auth|practice growth|tpa patient share/i.test(String(pr.from || ''))) return true;
+  try { if (isInsuranceLikeMode(pr.mode || '') && !(Number(pr.paidAmount || pr.collectedAmount || 0) > 0)) return true; } catch (e) {}
+  return false;
+}
 function getTodayFinancialQueuePatientIds(todayKeyLocal) {
   const day = todayKeyLocal || localDateKey(new Date());
   const ids = new Set();
@@ -39623,12 +39651,12 @@ function getTodayFinancialQueuePatientIds(todayKeyLocal) {
     if (hasTodayCharge) ids.add(String(bmhId || '').trim());
   });
   (TRANSACTIONS || []).forEach(function (txn) {
-    if (!txn || !txn.bmhId || Number(txn.amount || 0) < 0) return;
+    if (!txn || !txn.bmhId || Number(txn.amount || 0) < 0 || bmhQueueEvidenceSkipTxn(txn)) return;
     if (!rowMatchesCentre(txn, getEffectiveCentre(), { allowUncentredToday: true, dateKey: day })) return;
     if (localDateKey(txn.date || txn.createdAt || txn.ts || txn.updatedAt) === day) ids.add(String(txn.bmhId || '').trim());
   });
   (PAY_REQUESTS || []).forEach(function (pr) {
-    if (!pr || !pr.bmhId) return;
+    if (!pr || !pr.bmhId || bmhQueueEvidenceSkipPr(pr)) return;
     if (!rowMatchesCentre(pr, getEffectiveCentre(), { allowUncentredToday: true, dateKey: day })) return;
     if (localDateKey(pr.date || pr.createdAt || pr.updatedAt) === day) ids.add(String(pr.bmhId || '').trim());
   });
