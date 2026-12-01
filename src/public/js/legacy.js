@@ -13130,7 +13130,7 @@ function bmhPostPatientAdvanceFromBilling(opts) {
 }
 window.bmhPostPatientAdvanceFromBilling = bmhPostPatientAdvanceFromBilling;
 function bmhBillingTabSwitch(el, mode) {
-  window._bmhBillingTab = mode === 'search' ? 'search' : mode === 'vendors' ? 'vendors' : 'current';
+  window._bmhBillingTab = mode === 'search' ? 'search' : mode === 'vendors' ? 'vendors' : mode === 'expenses' ? 'expenses' : 'current';
   document.querySelectorAll('#pg-billing > .ptabs .ptab').forEach(function (t) { t.classList.remove('active'); });
   if (el) el.classList.add('active');
 
@@ -13141,6 +13141,13 @@ function bmhBillingTabSwitch(el, mode) {
   if (tabNew)    { tabNew.style.display    = window._bmhBillingTab === 'current'  ? '' : 'none'; tabNew.classList.toggle('active',    window._bmhBillingTab === 'current'); }
   if (tabHist)   { tabHist.style.display   = window._bmhBillingTab === 'search'   ? '' : 'none'; tabHist.classList.toggle('active',   window._bmhBillingTab === 'search'); }
   if (tabVendor) { tabVendor.style.display = window._bmhBillingTab === 'vendors'  ? '' : 'none'; tabVendor.classList.toggle('active', window._bmhBillingTab === 'vendors'); }
+  const tabExp    = document.getElementById('inv-ocr');
+  if (tabExp)    { tabExp.style.display    = window._bmhBillingTab === 'expenses' ? '' : 'none'; tabExp.classList.toggle('active',    window._bmhBillingTab === 'expenses'); }
+  if (window._bmhBillingTab === 'expenses') {
+    try { bmhRenderExpenseList(); } catch (e) {}
+    try { bmhRenderLedgerBody(); } catch (e) {}
+    return;
+  }
 
   if (window._bmhBillingTab === 'vendors') {
     bmhOnVendorTabOpen();
