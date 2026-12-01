@@ -202,6 +202,13 @@
     return !!v && !/^(n\/?a|—|-|none|nil|na|0)$/i.test(v);
   }
   function normKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function editDist(a, b) {
+    var m = a.length, n = b.length, d = [], i, j;
+    for (i = 0; i <= m; i++) { d[i] = [i]; }
+    for (j = 0; j <= n; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) for (j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][n];
+  }
   function iolName(c, catalog) {
     var raw = String(hasRealIol(c) ? (c.iolType && !/^(—|-)$/.test(String(c.iolType).trim()) ? c.iolType : c.iol) : '').trim();
     if (!raw) return null;
@@ -213,6 +220,25 @@
       (catalog || []).forEach(function (it) {
         var ck = normKey(it.name);
         if (ck.length >= 3 && nk.indexOf(ck) === 0 && (!best || ck.length > normKey(best.name).length)) best = it;
+      });
+    }
+    // v8.5: the same lens written with its maker / range in front ("Hoya Vivinex Impress" → Impress,
+    // "Alcon AcrySof IQ ..." → the catalogue name it contains): grouped with the catalogue lens
+    if (!best) {
+      var nk2 = normKey(base.replace(/\b(hoya|vivinex|vivnex|alcon|acrysof|j\s*&\s*j|johnson|tecnis|zeiss|bausch|b\s*&\s*l|appasamy|biotech|care\s*group|aurolab|hanita|rayner|ophtec|medicontur|sifi|lens|iol|preloaded|pre[\s-]*loaded|foldable|hydrophobic|hydrophilic|aspheric|monofocal|one[\s-]*piece|1[\s-]*piece|single[\s-]*piece)\b/gi, ' '));
+      (catalog || []).forEach(function (it) {
+        var ck = normKey(it.name);
+        if (ck.length < 4) return;
+        if ((nk.indexOf(ck) >= 0 || (nk2 && (nk2 === ck || nk2.indexOf(ck) >= 0 || (nk2.length >= 5 && ck.indexOf(nk2) === 0)))) && (!best || ck.length > normKey(best.name).length)) best = it;
+      });
+    }
+    // …and a small spelling slip in one word of the name ("Hoya vivnex imprees" → Impress)
+    if (!best) {
+      var words = base.toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 5; });
+      (catalog || []).forEach(function (it) {
+        var ck = normKey(it.name);
+        if (ck.length < 5 || /\d/.test(ck)) return;
+        if (words.some(function (w) { return Math.abs(w.length - ck.length) <= 1 && editDist(w, ck) <= 1; }) && (!best || ck.length > normKey(best.name).length)) best = it;
       });
     }
     if (best) return { name: best.name, type: best.type || 'Type not set' };
