@@ -121,4 +121,104 @@
       try { window.bmhBillsHistory.rerender(); } catch (e) {}
     }).catch(function (er) { toast('Could not save: ' + (er && er.message || 'error'), 'e'); if (btn) { btn.disabled = false; btn.textContent = '💾 Save'; } });
   };
+  // ── click the payment mode (Cash / UPI …) under the amount to change it — admin, and reception for today's receipts
+  // Changes only the mode: the receipt (with an edit history), the charge line it paid, the saved bill's payment
+  // split, "Changes made to payments" and the audit log. The amount stays as it is.
+  var M = null;
+  function closeMode() { var o = document.getElementById('rm-ov'); if (o) o.remove(); M = null; }
+  // admin: any receipt; reception: today's receipts (a slip noticed the same day)
+  function isReception() { return String(me().role || '').toLowerCase() === 'reception'; }
+  function canMode(e) {
+    if (isAdmin()) return true;
+    if (!isReception()) return false;
+    if (!e) return true;
+    return dayOf(e.at) === today();
+  }
+  window.bmhReceiptModeCan = canMode;
+  window.bmhReceiptModeOpen = function (key) {
+    var BH = window.bmhBillsHistory; if (!BH || !BH.findEntry) return;
+    var e = BH.findEntry(key); if (!e) return;
+    if (!canMode(e)) { toast(isReception() ? 'Reception can change the mode on today\'s receipts only — ask admin for older ones' : 'Only admin or reception can change the payment mode', 'w'); return; }
+    var txns = (e.txns || []).filter(function (t) { return t && num(t.amount) > 0 && !(t.type === 'advance-adjustment' || t.source === 'advance-adjustment') && !/^TPAR/.test(String(t.id || '')); });
+    (e.later || []).forEach(function (x) { (x.txns || []).forEach(function (t) { if (t && num(t.amount) > 0) txns.push(t); }); });
+    if (!txns.length) { toast('No payment here whose mode can be changed', 'w'); return; }
+    M = { e: e, txns: txns };
+    var old = document.getElementById('rm-ov'); if (old) old.remove();
+    var ov = document.createElement('div'); ov.id = 'rm-ov';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:4700;background:rgba(10,20,40,.5);display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto';
+    ov.innerHTML = '<div style="background:#fff;border-radius:14px;width:min(460px,100%);padding:16px;box-shadow:0 12px 40px rgba(0,0,0,.3)">'
+      + '<div style="font-size:15px;font-weight:900;color:#1a3c6e">💳 Change payment mode</div><div style="font-size:11.5px;color:#666;margin-bottom:10px">' + esc([e.name, e.bmhId, e.label || ''].filter(Boolean).join(' · ')) + '</div>'
+      + txns.map(function (t, i) {
+        var ms = MODES.concat(MODES.indexOf(t.mode) < 0 && t.mode ? [t.mode] : []);
+        return '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #eee"><div style="flex:1;font-size:12.5px"><b>' + rs(t.amount) + '</b> <span style="color:#666">· ' + esc(String(t._day || dayOf(t.date || t.createdAt))) + ' · ' + esc(t.service || '') + '</span></div>'
+          + '<select id="rm-mode-' + i + '" style="padding:5px 8px;font-weight:800">' + ms.map(function (m) { return '<option' + (m === t.mode ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') + '</select></div>';
+      }).join('')
+      + '<label style="font-size:11px;font-weight:800;color:#555;display:block;margin-top:10px">Reason<br><input id="rm-reason" value="Wrong mode entered at collection" style="width:100%"></label>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="btn btn-outline" onclick="bmhReceiptModeClose()">Cancel</button><button type="button" class="btn btn-gold" id="rm-save" onclick="bmhReceiptModeSave()">💾 Save</button></div></div>';
+    ov.addEventListener('click', function (ev) { if (ev.target === ov) closeMode(); });
+    document.body.appendChild(ov);
+  };
+  window.bmhReceiptModeClose = closeMode;
+  window.bmhReceiptModeSave = function () {
+    if (!M || !canMode(M.e) || !db()) return;
+    var reason = String((document.getElementById('rm-reason') || {}).value || '').trim() || 'Payment mode corrected';
+    var changes = M.txns.map(function (t, i) { var nm = (document.getElementById('rm-mode-' + i) || {}).value || t.mode; return { t: t, from: t.mode || '', to: nm, day: String(t._day || dayOf(t.date || t.createdAt)) }; }).filter(function (c) { return c.to && c.to !== c.from; });
+    if (!changes.length) { toast('Nothing changed', 'i'); return; }
+    var at = new Date().toISOString(), u = me(), by = u.name || u.username || 'Admin', up = {};
+    var btn = document.getElementById('rm-save'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Saving…'; }
+    changes.forEach(function (c) {
+      var tp = 'transactions/' + c.day + '/' + c.t.id;
+      up[tp + '/mode'] = c.to; up[tp + '/editedAt'] = at; up[tp + '/editedBy'] = by; up[tp + '/editReason'] = reason;
+      up[tp + '/editHistory/' + db().ref(tp + '/editHistory').push().key] = { at: at, by: by, reason: reason, before: { mode: c.from }, after: { mode: c.to } };
+      var mc = db().ref('moneyChanges/' + today()).push().key;
+      up['moneyChanges/' + today() + '/' + mc] = { at: at, by: by, role: u.role || '', txnId: String(c.t.id), receiptDay: c.day, bmhId: c.t.bmhId || '', patient: c.t.patient || '', service: String(c.t.service || '').slice(0, 120), dept: c.t.dept || '', centre: c.t.centre || '', what: ['Payment mode ' + (c.from || '—') + ' → ' + c.to + ' on ' + rs(c.t.amount) + ' (' + reason + ')'] };
+      up['auditLog/' + db().ref('auditLog').push().key] = { user: by, role: u.role || '', action: 'RECEIPT_MODE_CHANGED', item: (c.t.patient || '') + ' [' + (c.t.bmhId || '') + '] ' + c.t.id + ' · ' + rs(c.t.amount) + ' · ' + (c.from || '—') + ' → ' + c.to + ' · ' + reason, timestamp: at };
+    });
+    var ids = {}; changes.forEach(function (c) { ids[String(c.t.id)] = c; });
+    var bmhId = String(changes[0].t.bmhId || '');
+    var billIds = {}; changes.forEach(function (c) { if (c.t.billId) billIds[c.t.billId] = 1; });
+    var cp = bmhId ? 'financials/patientCharges/' + bmhId.replace(/[.#$\[\]\/]/g, '_') : '';
+    Promise.all([
+      cp ? db().ref(cp).once('value').then(function (s) { return s.val(); }) : Promise.resolve(null),
+      Object.keys(billIds).length ? db().ref('financials/savedBills').once('value').then(function (s) { return s.val(); }) : Promise.resolve(null)
+    ]).then(function (res) {
+      var lines = res[0], bills = res[1];
+      // the charge lines these receipts paid
+      Object.keys(lines || {}).forEach(function (k) {
+        var l = lines[k]; if (!l) return;
+        var pa = Array.isArray(l.paymentAllocations) ? l.paymentAllocations : (l.paymentAllocations ? Object.values(l.paymentAllocations) : []);
+        pa.forEach(function (a, ai) { if (a && ids[String(a.txnId)]) up[cp + '/' + k + '/paymentAllocations/' + ai + '/mode'] = ids[String(a.txnId)].to; });
+      });
+      // the saved bill's payment split
+      Object.keys(bills || {}).forEach(function (bk) {
+        var b = bills[bk]; if (!b || !billIds[b.id]) return;
+        var splits = Array.isArray(b.paymentSplits) ? b.paymentSplits.map(function (x) { return Object.assign({}, x); }) : [];
+        var used = {};
+        changes.filter(function (c) { return c.t.billId === b.id; }).forEach(function (c) {
+          var si = splits.findIndex(function (x, i) { return !used[i] && x && x.mode === c.from && Math.round(num(x.amount)) === Math.round(num(c.t.amount)); });
+          if (si < 0) si = splits.findIndex(function (x, i) { return !used[i] && x && x.mode === c.from; });
+          if (si >= 0) { used[si] = 1; splits[si].mode = c.to; }
+        });
+        if (!splits.length) return;
+        var modes = splits.map(function (x) { return x.mode; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+        up['financials/savedBills/' + bk + '/paymentSplits'] = splits;
+        up['financials/savedBills/' + bk + '/paymentMode'] = modes.length > 1 ? 'Combined' : (modes[0] || '');
+        up['financials/savedBills/' + bk + '/paymentRef'] = modes.join(' · ');
+      });
+      return db().ref().update(up);
+    }).then(function () {
+      changes.forEach(function (c) {
+        var patch = { mode: c.to, editedAt: at, editedBy: by, editReason: reason };
+        Object.assign(c.t, patch);
+        try { var S = window.bmhBillsHistory.state; (S.cache.get(c.day) || []).forEach(function (r) { if (r && r.id === c.t.id) Object.assign(r, patch); }); } catch (e) {}
+        try { (window.TRANSACTIONS || []).forEach(function (r) { if (r && r.id === c.t.id) Object.assign(r, patch); }); } catch (e) {}
+        try { if (c.day === today()) saveTodayTransactionsToLocal(); } catch (e) {}
+      });
+      try { window._bmhReceptionFinancialDataDirty = true; bmhMarkReceptionFinancialDataDirty && bmhMarkReceptionFinancialDataDirty('mode'); } catch (e) {}
+      try { window._bmhCollectionTransactionsForDateCache = null; } catch (e) {}
+      toast('Payment mode changed ✓ ' + changes.map(function (c) { return rs(c.t.amount) + ' ' + c.from + ' → ' + c.to; }).join(', '), 's');
+      closeMode();
+      try { window.bmhBillsHistory.rerender(); } catch (e) {}
+    }).catch(function (er) { toast('Could not save: ' + (er && er.message || 'error'), 'e'); if (btn) { btn.disabled = false; btn.textContent = '💾 Save'; } });
+  };
 })();
