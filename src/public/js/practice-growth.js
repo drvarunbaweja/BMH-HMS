@@ -394,6 +394,7 @@
         if (!r) return;
         r._hit = true;
         r.claimFromRequest = true;
+        (r.claimIds || (r.claimIds = [])).push(String(p.id || ''));
         r.claim += claimAmt;
         r.insurer = r.insurer || String(p.ins || p.mode || '');
         var recv = Number(p.receivedAmount || 0);
@@ -420,7 +421,12 @@
       if (r.group === 'Cataract (IOL)' && /echs|cghs/i.test(insName) && (r.cls === 'cashless' || r.cls === 'ins-noclaim')) {
         r.insurer = /cghs/i.test(insName) && !/echs/i.test(insName) ? 'CGHS' : 'ECHS';
         r.echs = true;
-        if (r.claimStatus !== 'received') { r.claim = ECHS_CATARACT; r.claimPending = ECHS_CATARACT; r.claimStatus = r.claimStatus && r.claimStatus !== 'recorded at billing' ? r.claimStatus : 'pending'; }
+        if (r.claimStatus !== 'received') {
+          var ovE = data.amounts && data.amounts[r.id];
+          var echsAmt = ovE && Number(ovE.amount) > 0 ? Number(ovE.amount) : (r.claimFromRequest && r.claim > 0 ? r.claim : ECHS_CATARACT);
+          r.claim = echsAmt; r.claimPending = echsAmt; r.claimStatus = r.claimStatus && r.claimStatus !== 'recorded at billing' ? r.claimStatus : 'pending';
+          if (ovE && Number(ovE.amount) > 0) { r.override = Number(ovE.amount); r.manualClaim = !r.claimFromRequest; }
+        }
         r.cls = 'cashless';
       }
       var srcs = (srcByPt[r.bmhId] || []).filter(function (x) { return x.day <= shiftDay(r.day, 3); }).sort(function (a, b) { return a.day < b.day ? 1 : -1; });
@@ -429,9 +435,9 @@
       r.override = ov && ov.amount != null && ov.amount !== '' ? Number(ov.amount) : null;
       r.mark = data.marks && data.marks[r.id] || null;
       // an amount entered by hand where no bill or claim was found: counted as paid for this case (Paid column, totals)
-      if (r.override != null && r.override > 0 && r.cls === 'none' && ov && ov.via === 'tpa') { r.claim = r.override; r.claimStatus = 'pending'; r.insurer = r.insurer || ov.ins || 'TPA'; r.cls = 'cashless'; }
+      if (r.override != null && r.override > 0 && r.cls === 'none' && ov && ov.via === 'tpa') { r.claim = r.override; r.claimStatus = 'pending'; r.insurer = r.insurer || ov.ins || 'TPA'; r.manualClaim = true; r.cls = 'cashless'; }
       if (r.override != null && r.override > 0 && r.cls === 'none') { r.paid = r.override; r.manualPaid = true; r.paidItems.push('Amount entered by hand'); r.cls = 'paid'; }
-      if (r.override != null && r.override > 0 && r.cls === 'ins-noclaim') { r.claim = r.override; r.claimStatus = 'pending'; r.cls = 'cashless'; }
+      if (r.override != null && r.override > 0 && r.cls === 'ins-noclaim') { r.claim = r.override; r.claimStatus = 'pending'; r.cls = 'cashless'; r.manualClaim = true; }
     });
     return { rows: rows, insPatients: insPatients };
   }
@@ -524,6 +530,25 @@
         }
       });
       if (isIns((t.mode || '') + ' ' + (t.ins || '')) && Number(t.amount || 0) > 0) mm.tpa += Number(t.amount || 0);
+    });
+    // Amounts entered by hand for completed OT entries with no bill (Needs attention → ✏️ amount): counted as surgery
+    // revenue in the OT month — paid by the patient in full, a TPA / cashless claim less what has already been credited
+    // against it (that receipt is already counted above), so nothing is counted twice.
+    var creditedByClaim = {};
+    data.txns.forEach(function (t) { if (t && t.tpaClaimId && t.collected !== false && !t.voided) creditedByClaim[t.tpaClaimId] = (creditedByClaim[t.tpaClaimId] || 0) + Number(t.amount || 0); });
+    (recon.rows || []).forEach(function (r) {
+      if (!(r.override > 0) || r.cancelled || r.future || r.dupOf) return;
+      var ovR = data.amounts && data.amounts[r.id];
+      if (!ovR || !(Number(ovR.amount) > 0)) return;
+      if (!(r.manualPaid || r.manualClaim || r.cls === 'cashless')) return; // a payment found on record is already counted
+      var credited = 0;
+      if (!r.manualPaid) ['TPAPG-' + r.id].concat(r.claimIds || []).forEach(function (cid, i, a) { if (a.indexOf(cid) === i) credited += creditedByClaim[cid] || 0; });
+      var amt = r.override - credited;
+      if (!(amt > 0) || !inRange(r.day) || !passDept(r.dept) || !passCentre(r.centre) || !streamOn('surgery')) return;
+      var mm = M[String(r.day).slice(0, 7)]; if (!mm) return;
+      mm.rev.surgery += amt; mm.rev.total += amt; mm.byDept[r.dept] && (mm.byDept[r.dept].rev += amt);
+      if (r.centre) mm.revCentre[r.centre] = (mm.revCentre[r.centre] || 0) + amt;
+      mm.manualRev = (mm.manualRev || 0) + amt;
     });
     Object.keys(visits).forEach(function (k) {
       var v = visits[k];
@@ -620,11 +645,12 @@
     });
     var reconRows = recon.rows.filter(function (r) { return inRange(r.day) && passDept(r.dept) && passCentre(r.centre) && !r.future; });
     // Claims outstanding (all ECHS / TPA requests not fully received), filtered by centre/department only
-    var claimsOut = [];
+    var claimsOut = [], notEntered = [];
     data.pr.forEach(function (p) {
       var st = String(p.status || '').toLowerCase();
-      if (st === 'cancelled' || st === 'paid' || !isIns((p.mode || '') + ' ' + (p.ins || ''))) return;
-      var amt = Number(p.claimedAmount || p.cashlessApprovedAmount || p.approvedAmount || p.amount || 0) - Number(p.receivedAmount || 0);
+      if (st !== 'pending' && st !== 'partial') return;
+      if (!isIns((p.mode || '') + ' ' + (p.ins || '')) || String(p.from || '').toLowerCase() === 'tpa patient share') return;
+      var amt = typeof window.bmhTpaClaimLeft === 'function' ? window.bmhTpaClaimLeft(p) : Number(p.claimedAmount || p.cashlessApprovedAmount || p.approvedAmount || p.amount || 0) - Number(p.receivedAmount || 0);
       if (!(amt > 0)) return;
       var dk = deptKey(p.dept) || 'ophtho';
       if (!passDept(dk) || !passCentre(centreKey(p.centre))) return;
@@ -634,10 +660,11 @@
       if (!r.echs || r.claimStatus === 'received' || r.cancelled || r.future || !(r.done)) return;
       if (r.claimFromRequest) return;
       if (!passDept(r.dept) || !passCentre(r.centre)) return;
-      claimsOut.push({ bmhId: r.bmhId, patient: r.patient, insurer: r.insurer + ' (no claim entered yet)', for: r.proc, day: r.day, amount: r.override != null ? r.override : ECHS_CATARACT, patientDue: 0 });
+      // not entered as a claim yet: listed separately, not added to the dues (they are not in TPA / Cashless)
+      notEntered.push({ bmhId: r.bmhId, patient: r.patient, insurer: r.insurer, for: r.proc, day: r.day, amount: r.override != null ? r.override : ECHS_CATARACT, id: r.id });
     });
     claimsOut.sort(function (a, b) { return String(a.day).localeCompare(String(b.day)); });
-    return { months: months, M: M, conv: conv, cohort: cohort, opt: opt, today: today, recon: reconRows, claimsOut: claimsOut, openPipeline: openPipeline,
+    return { months: months, M: M, conv: conv, cohort: cohort, opt: opt, today: today, recon: reconRows, claimsOut: claimsOut, notEntered: notEntered, openPipeline: openPipeline,
       weekday: weekday.map(function (n, i) { return weekdayDays[i].size ? n / weekdayDays[i].size : 0; }), tierPay: tierPay, depts: depts, centres: centres, streams: streams };
   }
 
@@ -931,9 +958,15 @@
         'Each OT entry dated before today is matched to the same patient\'s surgery payments (cash/UPI/card, including advances), ECHS/TPA/cashless claims and unpaid bills, from up to 60 days before to 90 days after the OT date; each payment goes to the nearest OT entry only. ECHS/CGHS cataracts are taken at ₹14,500 each. Click a name to open the patient file. "✓ Mark OT completed" changes only that OT entry\'s status (no stock deduction, no follow-up booking) and can be undone here; "✏️" stores a corrected case amount for this report only — bills are not touched.');
       if (res.claimsOut.length) {
         var ctot = res.claimsOut.reduce(function (s, c) { return s + c.amount; }, 0);
-        h += section('otbills', '⏳ ECHS / TPA / cashless claims not yet received — ' + money(ctot), table(['Date', 'Patient', 'Insurer', 'For', 'Claim due', 'Patient due'], res.claimsOut.map(function (c) {
+        h += section('otbills', '⏳ ECHS / TPA / cashless claims not yet received — ' + money(ctot) + ' <span style="font-size:11px;font-weight:700;color:var(--g1)">(same claims as TPA / Cashless dues)</span>', table(['Date', 'Patient', 'Insurer', 'For', 'Claim due', 'Patient due'], res.claimsOut.map(function (c) {
           return [fmtDay(c.day), ptLink(c.bmhId, c.patient), esc(c.insurer), esc(c.for || '').slice(0, 50), money(c.amount), c.patientDue ? money(c.patientDue) : '–'];
-        }), { leftCols: 4, wrap: true }));
+        }), { leftCols: 4, wrap: true }) + '<div style="margin-top:6px"><button class="btn btn-outline btn-sm" onclick="nav(\'tpa\',null)">Open TPA / Cashless dues →</button></div>');
+      }
+      if ((res.notEntered || []).length) {
+        var ntot = res.notEntered.reduce(function (s, c) { return s + c.amount; }, 0);
+        h += section('otbills', '📝 ECHS / CGHS surgeries with no claim entered — ' + num(res.notEntered.length) + ' (about ' + money(ntot) + ')', table(['Date', 'Patient', 'Insurer', 'For', 'Expected claim'], res.notEntered.map(function (c) {
+          return [fmtDay(c.day), ptLink(c.bmhId, c.patient), esc(c.insurer), esc(c.for || '').slice(0, 50), money(c.amount)];
+        }), { leftCols: 4, wrap: true }), 'Not counted in the dues above, because no claim has been entered for them yet. To add one: in the OT table above click the ✏️ amount on that entry, choose "TPA / Cashless — amount claimed" (₹14,500 is filled in for an ECHS cataract; type another amount if different) and save — it then shows in TPA / Cashless dues.');
       }
     }
     // IOLs

@@ -227,10 +227,81 @@
     try { if (window.bmhPracticeGrowth && typeof window.bmhPracticeGrowth.refresh === 'function' && document.getElementById('rep-growth-result')) { /* the figures pick it up on the next Show report */ } } catch (e) {}
   };
 
+
+  // ── 📄 Claims received: see and print the claims on which money came in, for a period ────────────────────
+  function money(n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); }
+  function insLike(v) { try { return isInsuranceLikeMode(v); } catch (e) { return /echs|cghs|tpa|insur|cashless|pmjay|ayushman/i.test(String(v || '')); } }
+  function fmtD(d) { try { return new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); } catch (e) { return String(d || ''); } }
+  var REC = { rows: [], from: '', to: '' };
+  function loadReceived() {
+    var got = {};
+    var add = function (v) { Object.keys(v || {}).forEach(function (k) { var r = v[k]; if (r && typeof r === 'object') { r.id = r.id || k; got[r.id] = r; } }); };
+    var q = function (st) { try { return window.FBDB.ref('payRequests').orderByChild('status').equalTo(st).once('value').then(function (s) { add(s.val()); }).catch(function () {}); } catch (e) { return Promise.resolve(); } };
+    try { (window.getDisplayTpaClaims() || []).forEach(function (r) { if (r && r.id) got[r.id] = r; }); } catch (e) {}
+    if (!window.FBDB) return Promise.resolve(got);
+    return Promise.all([q('paid'), q('partial')]).then(function () { return got; });
+  }
+  function receivedRows(all, from, to) {
+    return Object.keys(all).map(function (k) { return all[k]; }).filter(function (r) {
+      if (!r || !(Number(r.receivedAmount) > 0)) return false;
+      if (!insLike((r.mode || '') + ' ' + (r.ins || '')) || String(r.from || '').toLowerCase() === 'tpa patient share') return false;
+      var d = String(r.receivedDate || dayOf(r.updatedAt) || dayOf(r.date) || '').slice(0, 10);
+      r._rd = d;
+      return d >= from && d <= to;
+    }).sort(function (a, b) { return a._rd < b._rd ? -1 : a._rd > b._rd ? 1 : 0; });
+  }
+  function recTable(rows, forPrint) {
+    var tc = 0, ta = 0, tr = 0, tl = 0;
+    var body = rows.map(function (r, i) {
+      var claimed = Number(r.cashlessApprovedAmount || r.claimedAmount || r.amount) || 0, appr = Number(r.approvedAmount) || 0, rec = Number(r.receivedAmount) || 0;
+      var left = window.bmhTpaClaimLeft ? window.bmhTpaClaimLeft(r) : Math.max(0, (appr || claimed) - rec);
+      tc += claimed; ta += appr; tr += rec; tl += left;
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(fmtD(r._rd)) + '</td><td><b>' + esc(r.patient || '') + '</b><br><small>' + esc(r.bmhId || '') + '</small></td><td>' + esc(r.ins || r.mode || '') + '</td><td>' + esc(String(r.procedure || r.for || '').slice(0, 60)) + (r.eye ? ' · ' + esc(r.eye) : '') + '</td><td class="n">' + money(claimed) + '</td><td class="n">' + (appr ? money(appr) : '–') + '</td><td class="n"><b>' + money(rec) + '</b></td><td class="n">' + (left ? money(left) : '–') + '</td><td>' + esc(r.utr || r.paymentRef || '') + '</td></tr>';
+    }).join('');
+    return '<table class="' + (forPrint ? 'p' : '') + '" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th>#</th><th>Received on</th><th>Patient</th><th>Insurer</th><th>For</th><th class="n">Claimed</th><th class="n">Approved</th><th class="n">Received</th><th class="n">Still due</th><th>UTR / Ref</th></tr></thead><tbody>'
+      + (body || '<tr><td colspan="10" style="text-align:center;padding:14px;color:#777">No claims received in these dates</td></tr>')
+      + '</tbody><tfoot><tr><td colspan="5"><b>Total — ' + rows.length + ' claim' + (rows.length === 1 ? '' : 's') + '</b></td><td class="n"><b>' + money(tc) + '</b></td><td class="n"><b>' + (ta ? money(ta) : '–') + '</b></td><td class="n"><b>' + money(tr) + '</b></td><td class="n"><b>' + (tl ? money(tl) : '–') + '</b></td><td></td></tr></tfoot></table>';
+  }
+  window.bmhTpaReceivedOpen = function () {
+    var wrap = document.getElementById('tpa-case-detail'); if (!wrap) return;
+    var t = today(), first = t.slice(0, 8) + '01';
+    wrap.innerHTML = '<div style="font-size:15px;font-weight:900;color:#1A3C6E;margin-bottom:8px">📄 Claims received</div>'
+      + '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px"><div class="form-group" style="margin:0"><label class="fl">From</label><input type="date" id="tpa-rec-from" value="' + first + '" max="' + t + '"></div><div class="form-group" style="margin:0"><label class="fl">To</label><input type="date" id="tpa-rec-to" value="' + t + '" max="' + t + '"></div>'
+      + '<button class="btn btn-gold btn-sm" onclick="bmhTpaReceivedShow()">Show</button><button class="btn btn-outline btn-sm" onclick="bmhTpaReceivedPrint()">🖨 Print</button><button class="btn btn-outline btn-sm" onclick="closeTPACaseDetail()">Close</button></div>'
+      + '<style>#tpa-rec-out th,#tpa-rec-out td{border-bottom:1px solid #e5e7eb;padding:6px 5px;text-align:left;vertical-align:top}#tpa-rec-out .n{text-align:right}#tpa-rec-out thead th{background:#f1f5fb;font-size:11px}#tpa-rec-out tfoot td{border-top:2px solid #1A3C6E}</style>'
+      + '<div id="tpa-rec-out" style="max-height:60vh;overflow:auto">Loading…</div>';
+    try { openM('m-tpa-case'); } catch (e) {}
+    window.bmhTpaReceivedShow();
+  };
+  window.bmhTpaReceivedShow = function () {
+    var from = (document.getElementById('tpa-rec-from') || {}).value || today(), to = (document.getElementById('tpa-rec-to') || {}).value || today();
+    if (from > to) { var x = from; from = to; to = x; }
+    var out = document.getElementById('tpa-rec-out'); if (out) out.textContent = 'Loading…';
+    loadReceived().then(function (all) {
+      REC = { rows: receivedRows(all, from, to), from: from, to: to };
+      if (out) out.innerHTML = recTable(REC.rows, false);
+    });
+  };
+  window.bmhTpaReceivedPrint = function () {
+    var go = function () {
+      var w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to print', 'w'); return; }
+      w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Claims received ' + esc(fmtD(REC.from)) + ' to ' + esc(fmtD(REC.to)) + '</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;color:#111}h1{font-size:17px;margin:0;color:#1A3C6E}.m{font-size:12px;margin:3px 0 10px}table{width:100%;border-collapse:collapse;font-size:11px}th,td{border:1px solid #cbd5e1;padding:5px;text-align:left;vertical-align:top}th{background:#1A3C6E;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.n{text-align:right}tfoot td{background:#f1f5fb;-webkit-print-color-adjust:exact;print-color-adjust:exact}small{color:#555}</style></head><body>'
+        + '<h1>Baweja Multispeciality Hospital — TPA / Cashless claims received</h1><div class="m">' + esc(fmtD(REC.from)) + ' to ' + esc(fmtD(REC.to)) + ' · printed ' + esc(fmtD(today())) + '</div>' + recTable(REC.rows, true) + '</body></html>');
+      w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 300);
+    };
+    var from = (document.getElementById('tpa-rec-from') || {}).value, to = (document.getElementById('tpa-rec-to') || {}).value;
+    if (from !== REC.from || to !== REC.to) { loadReceived().then(function (all) { REC = { rows: receivedRows(all, from <= to ? from : to, from <= to ? to : from), from: from <= to ? from : to, to: from <= to ? to : from }; go(); }); }
+    else go();
+  };
   // ── buttons: TPA page and Practice Growth ─────────────────────────────────
   function wireButtons() {
     [].forEach.call(document.querySelectorAll('#pg-tpa button'), function (b) {
       if (/New pre-auth form opened/.test(b.getAttribute('onclick') || '')) b.setAttribute('onclick', 'bmhOpenNewPreAuth()');
+      if (/bmhOpenNewPreAuth/.test(b.getAttribute('onclick') || '') && !document.getElementById('tpa-rec-btn')) {
+        var rb = document.createElement('button'); rb.id = 'tpa-rec-btn'; rb.className = 'btn btn-outline btn-sm'; rb.style.marginLeft = '6px';
+        rb.textContent = '📄 Claims received'; rb.setAttribute('onclick', 'bmhTpaReceivedOpen()');
+        b.parentNode.insertBefore(rb, b.nextSibling);
+      }
     });
     var bar = document.getElementById('rep-growth-lockbar');
     if (bar && !document.getElementById('pg-add-cashless')) {
