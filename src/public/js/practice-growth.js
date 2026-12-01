@@ -231,11 +231,13 @@
 
   // ── loading (read-only) ───────────────────────────────────────────────────
   function loadTransactions(onStep) {
+    G.failedDays = [];
     var bh = window.bmhBillsHistory;
     if (bh && typeof bh.ensureLoaded === 'function') {
       return bh.ensureLoaded(onStep).then(function () {
         var out = [];
         bh.state.cache.forEach(function (rows, day) { (rows || []).forEach(function (r) { if (r) out.push(Object.assign({ _day: r._day || day }, r)); }); });
+        G.failedDays = Object.keys(bh.state.failed || {});
         if (out.length) return out;
         return loadTxnsDirect(onStep);
       });
@@ -249,11 +251,12 @@
       function worker() {
         if (i >= days.length) return Promise.resolve();
         var d = days[i++];
-        return getJson('/transactions/' + d + '.json').then(function (v) {
+        var get = function (n) { return getJson('/transactions/' + d + '.json').catch(function (e) { if (n >= 3) throw e; return new Promise(function (res) { setTimeout(res, 700 * Math.pow(2, n)); }).then(function () { return get(n + 1); }); }); };
+        return get(0).then(function (v) {
           Object.keys(v || {}).forEach(function (k) { var r = v[k]; if (r && typeof r === 'object') out.push(Object.assign({ id: r.id || k, _day: d }, r)); });
-        }).catch(function () {}).then(function () { done++; if (onStep && done % 20 === 0) onStep(done + ' / ' + days.length + ' days'); return worker(); });
+        }).catch(function () { G.failedDays = (G.failedDays || []).concat([d]); }).then(function () { done++; if (onStep && done % 20 === 0) onStep(done + ' / ' + days.length + ' days'); return worker(); });
       }
-      return Promise.all([0, 1, 2, 3, 4, 5].map(worker)).then(function () { return out; });
+      return Promise.all([0, 1, 2, 3].map(worker)).then(function () { return out; });
     });
   }
   function load(onStep, force) {
@@ -1103,6 +1106,8 @@
     var html = render(res), cut = html.indexOf('<!--PG-HERO-END-->');
     var heroEl = document.getElementById('rep-growth-hero');
     if (heroEl && cut > 0) { heroEl.innerHTML = html.slice(0, cut); html = html.slice(cut); }
+    var miss = (G.failedDays || []).slice().sort();
+    if (miss.length) html = '<div style="background:#fff4e5;border:1.5px solid #f0a020;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;color:#7a4a00"><b>⚠️ Figures incomplete:</b> receipts for ' + miss.length + ' day' + (miss.length > 1 ? 's' : '') + ' could not be read (' + esc(miss.slice(0, 6).join(', ')) + (miss.length > 6 ? ' …' : '') + '), so revenue shows lower than it is. <button class="btn btn-outline btn-sm" onclick="bmhPracticeGrowth.generate(true)">Read again</button></div>' + html;
     out.innerHTML = html + '<div style="font-size:10.5px;color:var(--g3);text-align:right">Data read at ' + G.data.at.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' · worked out in ' + (Date.now() - t0) + ' ms</div>';
     updateLockBar();
   }

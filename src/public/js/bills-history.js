@@ -44,8 +44,14 @@
   }
   function fetchDay(day) {
     var toRows = function (v) { v = v || {}; return Object.keys(v).map(function (k) { return Object.assign({}, v[k], { id: (v[k] && v[k].id) || k, _day: day, _key: k }); }); };
-    return fetch(dbUrl() + '/transactions/' + encodeURIComponent(day) + '.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(toRows)
-      .catch(function () { return window.FBDB.ref('transactions/' + day).once('value').then(function (snap) { return toRows(snap.val()); }); });
+    // the database can refuse when many days are read at once ("too many requests"): wait and try again,
+    // then read through the live connection — a day is never taken as empty because a read failed
+    var tryNet = function (n) {
+      return fetch(dbUrl() + '/transactions/' + encodeURIComponent(day) + '.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .catch(function (e) { if (n >= 3) throw e; return new Promise(function (res) { setTimeout(res, 700 * Math.pow(2, n) + Math.random() * 400); }).then(function () { return tryNet(n + 1); }); });
+    };
+    return tryNet(0).then(toRows)
+      .catch(function () { return withTimeout(window.FBDB.ref('transactions/' + day).once('value'), 20000, null).then(function (snap) { if (!snap) throw new Error('timeout'); return toRows(snap.val()); }); });
   }
   function loadDay(day, force) {
     var recent = day >= dayOf(Date.now() - 2 * 86400000);
@@ -82,7 +88,9 @@
   function ensureLoaded(onStep) { return ensureLoaded0(onStep).then(function (r) { return syncDeletions().then(function () { return r; }); }); }
   function ensureLoaded0(onStep) {
     if (!window.FBDB) return Promise.reject(new Error('Not connected'));
-    if (S.days && !S.loading) return Promise.all([loadDay(today(), true).catch(function () {}), loadSaved()]);
+    S.failed = S.failed || {};
+    // days that could not be read last time are read again (never left as empty)
+    if (S.days && !S.loading) return Promise.all([loadDay(today(), true).catch(function () {}), loadSaved()].concat(Object.keys(S.failed).map(function (d) { return loadDay(d, true).then(function () { delete S.failed[d]; }).catch(function () {}); })));
     if (S.loading) return S.loading;
     S.loading = listDays().then(function (days) {
       if (days.indexOf(today()) === -1) days.push(today());
@@ -90,9 +98,9 @@
       var worker = function () {
         if (i >= order.length) return Promise.resolve();
         var d = order[i++];
-        return loadDay(d).catch(function () { S.cache.set(d, S.cache.get(d) || []); }).then(function () { done++; S.progress = done + ' / ' + order.length + ' days'; if (onStep && done % 15 === 0) onStep(); return worker(); });
+        return loadDay(d).then(function () { delete S.failed[d]; }).catch(function () { S.failed[d] = 1; }).then(function () { done++; S.progress = done + ' / ' + order.length + ' days'; if (onStep && done % 15 === 0) onStep(); return worker(); });
       };
-      return Promise.all([loadSaved()].concat([0, 1, 2, 3, 4, 5].map(worker))).then(function () { S.days = days; S.progress = ''; });
+      return Promise.all([loadSaved()].concat([0, 1, 2, 3].map(worker))).then(function () { S.days = days; S.progress = ''; });
     }).finally(function () { S.loading = null; });
     return S.loading;
   }

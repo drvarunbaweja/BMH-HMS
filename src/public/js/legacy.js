@@ -14790,9 +14790,7 @@ function renderTpaPage() {
     const v = Number(r.cashlessApprovedAmount || r.claimedAmount) || 0;
     return s + v;
   }, 0);
-  const received = (TRANSACTIONS || []).filter(function (t) {
-    return isInsuranceLikeMode(t.mode || t.ins || '');
-  }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+  const received = claims.reduce(function (s, r) { return s + (Number(r.receivedAmount) || 0); }, 0);
   const pending = claims.filter(function (r) { return r.status === 'pending'; }).reduce(function (s, r) {
     return s + (Number(r.amount) || 0);
   }, 0);
@@ -14803,7 +14801,7 @@ function renderTpaPage() {
   set('tpa-total-pending', pending);
   set('tpa-total-rejected', rejected);
   body.innerHTML = claims.length ? claims.map(function (r) {
-    const receivedAmt = (TRANSACTIONS || []).filter(function (t) { return t.bmhId === r.bmhId && isInsuranceLikeMode(t.mode || t.ins || ''); }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const receivedAmt = r.receivedAmount != null ? (Number(r.receivedAmount) || 0) : (TRANSACTIONS || []).filter(function (t) { return t.bmhId === r.bmhId && t.collected !== false && !t.voided && isInsuranceLikeMode(t.mode || t.ins || ''); }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     const cashlessLine = Number(r.cashlessApprovedAmount || r.claimedAmount || 0) || 0;
     const approvedAmt = Math.max(Number(r.approvedAmount) || 0, cashlessLine);
     const pendingAmt = Math.max(0, approvedAmt - receivedAmt);
@@ -29736,6 +29734,58 @@ function deleteTPACase(prId) {
   renderBillingPageIfActive();
   renderDashboard && renderDashboard();
 }
+// TPA / cashless: the receipts of a claim always add up to its "Amount Credited". Saving the claim again changes
+// those receipts (a rise adds a receipt for the difference on the credited date, a cut lowers / cancels the latest
+// ones) instead of adding a new receipt for the full amount every time.
+function bmhSyncTpaReceipts(pr, credited, date, utr, legacyReceived) {
+  const list = Array.isArray(pr.receiptTxns) ? pr.receiptTxns.map(function (r) { return Object.assign({}, r); }) : [];
+  const legacy = Number(legacyReceived) || 0;
+  // receipts made before this was tracked are not linked to the claim: kept as one fixed entry, never changed here
+  if (legacy > 0 && !list.length) list.push({ id: '', legacy: true, day: '', amount: legacy });
+  const have = list.reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0);
+  let diff = Math.round((Number(credited) || 0) - have);
+  const now = new Date().toISOString();
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? String(date) : todayKey();
+  if (diff > 0) {
+    const txn = {
+      id: 'TPAR' + Date.now(),
+      patient: pr.patient,
+      bmhId: pr.bmhId,
+      service: pr.procedure || pr.for || 'Insurance receipt',
+      amount: diff,
+      mode: 'Insurance/TPA',
+      collected: true,
+      paymentRef: utr || '',
+      ins: pr.ins || pr.mode || 'TPA',
+      dept: pr.dept || (PATIENTS.find(function (p) { return p.bmhId === pr.bmhId; }) || {}).dept || 'ophtho',
+      time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      date: new Date(day + 'T09:00:00').toISOString(),
+      centre: pr.centre || CURRENT_USER?.centre || 'CHD',
+      createdBy: CURRENT_USER?.name || 'TPA',
+      tpaClaimId: pr.id
+    };
+    if (day === todayKey()) TRANSACTIONS.push(txn);
+    try { fbSet && fbSet('transactions/' + day + '/' + txn.id, txn); } catch (e) {}
+    if (day === todayKey()) { try { saveTodayTransactionsToLocal(); } catch (e) {} }
+    list.push({ id: txn.id, day: day, amount: diff });
+  } else if (diff < 0) {
+    for (let i = list.length - 1; i >= 0 && diff < 0; i--) {
+      const r = list[i];
+      if (r.legacy) { try { showToast('Amount credited lowered below an older receipt — that receipt was not changed; ask admin to correct it', 'w'); } catch (e) {} break; }
+      const cut = Math.min(Number(r.amount) || 0, -diff);
+      r.amount = (Number(r.amount) || 0) - cut; diff += cut;
+      const upd = { amount: r.amount, updatedAt: now, editNote: 'Amount credited on the TPA claim changed' };
+      if (r.amount <= 0) { upd.amount = 0; upd.collected = false; upd.voided = true; }
+      try { fbUpdate && fbUpdate('transactions/' + r.day + '/' + r.id, upd); } catch (e) {}
+      const local = (TRANSACTIONS || []).find(function (t) { return t && t.id === r.id; });
+      if (local) Object.assign(local, upd);
+      if (r.amount <= 0) list.splice(i, 1);
+    }
+  }
+  if (list.length && utr && !list[list.length - 1].legacy) { const last = list[list.length - 1]; try { fbUpdate && fbUpdate('transactions/' + last.day + '/' + last.id, { paymentRef: utr }); } catch (e) {} }
+  pr.receiptTxns = list;
+  try { fbUpdate && fbUpdate('payRequests/' + pr.id, { receiptTxns: list.length ? list : null }); } catch (e) {}
+}
 function saveTPAReceipt(prId) {
   let pr = (PAY_REQUESTS || []).find(function (r) { return r.id === prId; });
   if (!pr) {
@@ -29757,6 +29807,8 @@ function saveTPAReceipt(prId) {
   const utr = document.getElementById('tpa-received-utr')?.value || '';
   const patientDue = Math.max(0, Number(document.getElementById('tpa-patient-due')?.value || 0));
   const notes = document.getElementById('tpa-received-note')?.value || '';
+  // claims saved before receipts were tracked: their earlier credited amount is already in the receipts
+  const legacyReceived = Array.isArray(pr.receiptTxns) ? 0 : (Number(pr.receivedAmount) || 0);
   pr.diagnosis = diagnosis;
   pr.procedure = procedure;
   pr.eye = eye || (normalizeQueueDeptForUser(pr.dept || '') === 'ophtho' ? '' : 'N/A');
@@ -29835,26 +29887,7 @@ function saveTPAReceipt(prId) {
     patientShare.updatedAt = new Date().toISOString();
     try { fbUpdate && fbUpdate('payRequests/' + patientShare.id, { amount: 0, status: 'paid', updatedAt: patientShare.updatedAt }); } catch (e) {}
   }
-  if (amt > 0) {
-    const txn = {
-      id: 'TPAR' + Date.now(),
-      patient: pr.patient,
-      bmhId: pr.bmhId,
-      service: pr.for || 'Insurance receipt',
-      amount: amt,
-      mode: 'Insurance/TPA',
-      collected: true,
-      paymentRef: utr,
-      ins: pr.ins || pr.mode || 'TPA',
-      dept: pr.dept || (PATIENTS.find(function (p) { return p.bmhId === pr.bmhId; }) || {}).dept || 'ophtho',
-      time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      date: new Date(date + 'T09:00:00').toISOString(),
-      centre: pr.centre || CURRENT_USER?.centre || 'CHD',
-      createdBy: CURRENT_USER?.name || 'TPA'
-    };
-    TRANSACTIONS.push(txn);
-    saveTransactionToFirebase && saveTransactionToFirebase(txn);
-  }
+  bmhSyncTpaReceipts(pr, amt, date, utr, legacyReceived);
   if (pr.bmhId) bmhSyncPatientRunningBalance(pr.bmhId);
   showToast('TPA receipt saved ✓', 's');
   closeTPACaseDetail();
