@@ -4,6 +4,7 @@
  *   • the reception recent-patients helper (306 MB) — for registration at reception; skipped in qr-decoder.js
  *   • appointments (16 MB) — not loaded on lab logins
  *   • the uploaded consent-form library (31 MB) — not downloaded on lab logins
+ *   • v7.4: the consent-form library also waits for a sign-in, and attendance-only logins never load it.
  *   • v6.0 (Dr Varun: "lab doesn't do any billing"): the billing record (financials, 11.5 MB), payment requests
  *     (2 MB) and today's transactions — not loaded on lab logins. With the billing record never loaded, the lab
  *     computer also never saves billing (the save waits for the shared record to arrive first).
@@ -17,6 +18,7 @@
   try { if (localStorage.getItem('bmh_lab_lite_off') === '1') return; } catch (e) {}
 
   function user() { try { return CURRENT_USER; } catch (e) { return window.CURRENT_USER; } }
+  function kind() { try { return typeof window.bmhLoginKind === 'function' ? window.bmhLoginKind() : 'full'; } catch (e) { return 'full'; } }
   function isLabOnly(u) {
     if (u === undefined) u = user();
     if (!u || !(u.name || u.username) || u.isAdmin || u.canSeeAllCentres) return false;
@@ -37,8 +39,26 @@
     }
     var lc = window.loadUploadedConsentsCache;
     if (typeof lc === 'function' && !lc.__labLite) {
+      // v7.4: the consent-form library (15.6 MB) only after someone has signed in, and never on lab or
+      // attendance-only logins (1 Dec: attendance phones downloaded it 2–3 times a day, before sign-in)
+      var waiting = [], waitT = null;
+      var giveSaved = function (cb) { if (typeof cb === 'function') { try { cb(window.BMH_UPLOADED_CONSENTS || []); } catch (e) {} } };
+      var noConsents = function () { var k = kind(); return isLabOnly() || k === 'attendance'; };
       var w2 = function (cb) {
-        if (isLabOnly()) { stats.skippedConsents++; if (typeof cb === 'function') { try { cb(window.BMH_UPLOADED_CONSENTS || []); } catch (e) {} } return; }
+        var self = this, k = kind();
+        if (noConsents()) { stats.skippedConsents++; giveSaved(cb); return; }
+        if (k === 'none') { // not signed in yet: load once someone signs in
+          stats.consentsWaiting = (stats.consentsWaiting || 0) + 1;
+          waiting.push(cb);
+          if (!waitT) waitT = setInterval(function () {
+            if (kind() === 'none') return;
+            clearInterval(waitT); waitT = null;
+            var cbs = waiting.splice(0);
+            if (noConsents()) { stats.skippedConsents++; cbs.forEach(giveSaved); return; }
+            lc.call(self, function (list) { cbs.forEach(function (f) { if (typeof f === 'function') { try { f(list); } catch (e) {} } }); });
+          }, 1500);
+          return;
+        }
         return lc.apply(this, arguments);
       };
       w2.__labLite = true; window.loadUploadedConsentsCache = w2;

@@ -27,7 +27,7 @@
   var R = firebase.database.Reference.prototype;
   if (R.__bmhCache) return;
   var ROOTS = ['drugLibrary', 'printLetterhead', 'rxTemplates', 'consentDataDb', 'consentLibraryDb', 'consentLibrary', 'consentTemplatesStub', 'deptPlanTemplates', 'ipdRxTemplates'];
-  var MAX_AGE = 7 * 24 * 3600e3; // v209: was 12 hours; the stamp already tells us when a library changes
+  var MAX_AGE = 30 * 24 * 3600e3; // v209: was 12 hours; v7.4: 30 days (was 7) — the stamp already tells us when a library changes; on 1 Dec every computer re-downloaded the unchanged 15.6 MB consent library when the 7 days ran out
   var SKIP_OFF = false; try { SKIP_OFF = localStorage.getItem('bmh_drug_skip_off') === '1'; } catch (e) {}
   var SRV = {};        // root -> { ver, data }: what the server holds, as last read or confirmed on this computer
   var lastDrugSkip = 0; // time of the last skipped whole drug-list write (0 after a real one)
