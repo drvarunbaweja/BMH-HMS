@@ -42593,7 +42593,9 @@ function saveChargeFromModal() {
   const rawName = document.getElementById('add-charge-name')?.value?.trim();
   const kind = document.getElementById('add-charge-kind')?.value || 'procedure';
   const cat = String(kind).toLowerCase() === 'lab' ? 'Lab' : rawCat;
-  if (!isCurrentUserAdmin() && !canEditChargeCategory(cat)) { showToast('You can edit charges only for your own department', 'w'); return; }
+  // reception can add new items to any department's list (prices of existing items stay with admin / the department)
+  const receptionAdding = String(CURRENT_USER?.role || '').toLowerCase() === 'reception';
+  if (!isCurrentUserAdmin() && !canEditChargeCategory(cat) && !receptionAdding) { showToast('You can edit charges only for your own department', 'w'); return; }
   const chd = parseInt(document.getElementById('add-charge-chd')?.value || '0', 10) || 0;
   const rpr = parseInt(document.getElementById('add-charge-rpr')?.value || '0', 10) || 0;
   const isLabCharge = String(cat).toLowerCase() === 'lab' || String(kind).toLowerCase() === 'lab';
@@ -42605,13 +42607,18 @@ function saveChargeFromModal() {
   const existing = CHARGES_DATA.find(function (row) {
     return row.cat === cat && String(row.parent || '') === finalParent && String(row.name || '').toLowerCase() === String(finalName || '').toLowerCase();
   });
+  if (existing && receptionAdding && !isCurrentUserAdmin() && !canEditChargeCategory(cat)) {
+    showToast('"' + finalName + '" is already in the ' + cat + ' list (₹' + (existing.rpr || existing.chd || 0) + ') — ask admin to change its price', 'w');
+    return;
+  }
   if (existing) {
     existing.chd = chd;
     existing.rpr = rpr;
     existing.parent = finalParent;
     existing.kind = kind;
   } else {
-    CHARGES_DATA.push({cat, kind, parent: finalParent, name: finalName, chd, rpr});
+    CHARGES_DATA.push({cat, kind, parent: finalParent, name: finalName, chd, rpr, addedBy: CURRENT_USER?.name || '', addedAt: new Date().toISOString()});
+    try { fbPush && fbPush('auditLog', { user: CURRENT_USER?.name || '', role: CURRENT_USER?.role || '', action: 'CHARGE_ITEM_ADDED', item: cat + ' · ' + (finalParent ? finalParent + ' — ' : '') + finalName + ' · CHD ₹' + chd + ' / RPR ₹' + rpr, timestamp: new Date().toISOString() }); } catch (e) {}
   }
   CENTRE_CHARGES.CHD[finalName] = chd;
   CENTRE_CHARGES.RPR[finalName] = rpr;
