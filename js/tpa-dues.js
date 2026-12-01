@@ -7,6 +7,14 @@
  * Light on speed: the list is only loaded the first time a TPA screen is opened (not for doctors' screens), and a
  * screen is redrawn only if it is open.
  */
+// One rule everywhere (TPA / Cashless screen, Reports → Pending dues, Practice Growth): what is left to receive on a
+// claim = the amount the TPA approved (or, until approved, the amount claimed) less what has been received.
+window.bmhTpaClaimLeft = function (r) {
+  if (!r) return 0;
+  var n = function (v) { v = Number(v); return isFinite(v) ? v : 0; };
+  var base = n(r.approvedAmount) > 0 ? n(r.approvedAmount) : (n(r.cashlessApprovedAmount) || n(r.claimedAmount) || n(r.amount));
+  return Math.max(0, Math.round(base - n(r.receivedAmount)));
+};
 (function () {
   'use strict';
   var OPEN = {}; // id → claim (pending / partial, insurance-like)

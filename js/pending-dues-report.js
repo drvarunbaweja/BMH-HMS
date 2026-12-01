@@ -46,7 +46,7 @@
       if (!r || !r.id || seen[r.id]) return false; seen[r.id] = 1;
       var st = String(r.status || '').toLowerCase();
       return (st === 'pending' || st === 'partial') && insLike(r.mode || r.ins || '') && String(r.from || '').toLowerCase() !== 'tpa patient share' && okC(r.centre);
-    }).map(function (r) { r._left = Math.max(0, num(r.approvedAmount || r.cashlessApprovedAmount || r.claimedAmount || r.amount) - num(r.receivedAmount)); return r; })
+    }).map(function (r) { r._left = window.bmhTpaClaimLeft ? window.bmhTpaClaimLeft(r) : Math.max(0, num(r.approvedAmount || r.cashlessApprovedAmount || r.claimedAmount || r.amount) - num(r.receivedAmount)); return r; })
       .sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
     var tpaTotal = claims.reduce(function (s, r) { return s + r._left; }, 0);
     // only the heading here (total + number of claims); the list itself is on the TPA / Cashless screen

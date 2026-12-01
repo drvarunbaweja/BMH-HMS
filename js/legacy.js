@@ -14791,9 +14791,10 @@ function renderTpaPage() {
     return s + v;
   }, 0);
   const received = claims.reduce(function (s, r) { return s + (Number(r.receivedAmount) || 0); }, 0);
-  const pending = claims.filter(function (r) { return r.status === 'pending'; }).reduce(function (s, r) {
-    return s + (Number(r.amount) || 0);
-  }, 0);
+  // same open claims and the same "left to receive" as Reports → Pending dues and Practice Growth
+  const tpaLeft = function (r) { return window.bmhTpaClaimLeft ? window.bmhTpaClaimLeft(r) : Math.max(0, (Number(r.approvedAmount) || Number(r.cashlessApprovedAmount || r.claimedAmount || r.amount) || 0) - (Number(r.receivedAmount) || 0)); };
+  const tpaOpen = function (r) { const st = String(r.status || '').toLowerCase(); return (st === 'pending' || st === 'partial') && String(r.from || '').toLowerCase() !== 'tpa patient share'; };
+  const pending = claims.filter(tpaOpen).reduce(function (s, r) { return s + tpaLeft(r); }, 0);
   const rejected = claims.filter(function (r) { return r.status === 'rejected'; }).reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0);
   const set = function (id, val) { const el = document.getElementById(id); if (el) el.textContent = '₹' + Number(val || 0).toLocaleString('en-IN'); };
   set('tpa-total-claimed', totalClaimed);
@@ -14804,7 +14805,7 @@ function renderTpaPage() {
     const receivedAmt = r.receivedAmount != null ? (Number(r.receivedAmount) || 0) : (TRANSACTIONS || []).filter(function (t) { return t.bmhId === r.bmhId && t.collected !== false && !t.voided && isInsuranceLikeMode(t.mode || t.ins || ''); }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     const cashlessLine = Number(r.cashlessApprovedAmount || r.claimedAmount || 0) || 0;
     const approvedAmt = Math.max(Number(r.approvedAmount) || 0, cashlessLine);
-    const pendingAmt = Math.max(0, approvedAmt - receivedAmt);
+    const pendingAmt = tpaOpen(r) ? tpaLeft(r) : Math.max(0, approvedAmt - receivedAmt);
     return `<tr style="cursor:pointer" onclick="openTPACaseDetail('${r.id}')">
       <td><div style="font-weight:800;font-size:12px">${r.patient || '—'}</div><div style="font-family:var(--mono);font-size:9px;color:var(--bmh-teal)">${r.bmhId || '—'}</div></td>
       <td><span class="badge bd-blue">${r.ins || r.mode || 'Insurance'}</span></td>
@@ -14840,10 +14841,7 @@ function renderTpaPage() {
   body.innerHTML = claims.length ? groups.filter(function (g) { return g.rows.length; }).map(function (g) {
     const open = !!openState[g.key];
     const claimedT = g.rows.reduce(function (s, r) { return s + (Number(r.cashlessApprovedAmount || r.claimedAmount) || 0); }, 0);
-    const pendingT = g.rows.reduce(function (s, r) {
-      const approved = Math.max(Number(r.approvedAmount) || 0, Number(r.cashlessApprovedAmount || r.claimedAmount || 0) || 0);
-      return s + Math.max(0, approved - (Number(r.receivedAmount) || 0));
-    }, 0);
+    const pendingT = g.rows.filter(tpaOpen).reduce(function (s, r) { return s + tpaLeft(r); }, 0);
     return `<tr style="cursor:pointer;background:var(--blue-lt,#e8f0fe)" onclick="bmhToggleTpaGroup('${g.key}')"><td colspan="9" style="padding:10px 12px;font-weight:900;color:var(--bmh-blue);font-size:13px">${open ? '▾' : '▸'} ${g.title} <span style="font-weight:700;color:var(--g1);font-size:11.5px;margin-left:8px">${g.rows.length} case${g.rows.length === 1 ? '' : 's'} · claimed ${money(claimedT)} · pending ${money(pendingT)}</span></td></tr>`
       + (open ? g.rows.map(rowHtml).join('') : '');
   }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--g1);padding:20px">No TPA / cashless cases yet</td></tr>';

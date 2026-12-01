@@ -56,9 +56,14 @@
   function loadDay(day, force) {
     var recent = day >= dayOf(Date.now() - 2 * 86400000);
     if (!force && S.cache.has(day) && !recent) return Promise.resolve(S.cache.get(day));
-    var fromNet = function () { return fetchDay(day).then(function (rows) { S.cache.set(day, rows); if (!recent) idbPut(day, rows); return rows; }); };
+    // a day kept in this browser is used for 24 hours only, then read again: receipts added, imported or corrected
+    // on an older day (TPA receipts, edits, corrections) were otherwise never seen on a computer that had cached it
+    var fromNet = function () { return fetchDay(day).then(function (rows) { S.cache.set(day, rows); if (!recent) idbPut(day, { v: 2, at: Date.now(), rows: rows }); return rows; }); };
     if (recent || force) return fromNet();
-    return idbGet(day).then(function (rows) { if (rows) { S.cache.set(day, rows); return rows; } return fromNet(); });
+    return idbGet(day).then(function (got) {
+      if (got && got.v === 2 && Array.isArray(got.rows) && Date.now() - Number(got.at || 0) < 24 * 3600 * 1000) { S.cache.set(day, got.rows); return got.rows; }
+      return fromNet();
+    });
   }
   function withTimeout(p, ms, fallback) { return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(fallback); }, ms); })]); }
   function loadSaved() {
