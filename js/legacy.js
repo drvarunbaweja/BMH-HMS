@@ -55124,7 +55124,7 @@ window.addEventListener('DOMContentLoaded', function() {
     const earliest = row.advisedDate ? shiftDate(row.advisedDate, -2) : '';
     const days = {};
     (rxIndex.get(row.bmhId) || []).forEach(function (e) { if (e && e.date && sitFam(e.proc) === fam && (!earliest || e.date >= earliest)) days[e.date] = days[e.date] || 'Procedure done'; });
-    ((payIndex && payIndex.get(row.bmhId)) || []).forEach(function (e) { if (e && e.date && sitFam(e.desc) === fam && (!earliest || e.date >= earliest)) days[e.date] = days[e.date] || 'Paid'; });
+    ((payIndex && payIndex.get(row.bmhId)) || []).forEach(function (e) { if (e && e.date && sitFam(e.desc) === fam && (!earliest || e.date >= earliest)) days[e.date] = days[e.date] || (e.claim ? e.claim + ' claim' : 'Paid'); });
     const dates = Object.keys(days).sort();
     const extra = Number(rec.sittingsExtra || 0) || 0;
     const done = Math.max(0, dates.length + extra);
@@ -55148,12 +55148,26 @@ window.addEventListener('DOMContentLoaded', function() {
           const descs = (Array.isArray(t.chargeAllocations) ? t.chargeAllocations : []).map(function (c) { return c && c.desc; }).concat([t.service]).filter(Boolean);
           Array.from(new Set(descs)).forEach(function (desc) {
             if (!payFamilies(desc).length) return;
-            const list = m.get(t.bmhId) || []; list.push({ desc: String(desc), date: date, amount: Number(t.amount || 0), eye: eyeOf(desc) }); m.set(t.bmhId, list);
+            const list = m.get(t.bmhId) || []; list.push({ desc: String(desc), date: date, amount: Number(t.amount || 0), eye: eyeOf(desc), patient: t.patient || '', dept: t.dept || '', centre: t.centre || '', mobile: t.mobile || '' }); m.set(t.bmhId, list);
           });
         });
       });
-      payIndex = m;
-      scheduleRxRerender(0);
+      // ECHS / CGHS / TPA cashless claims are sittings too (no receipt is made for them)
+      const claimSeen = new Set();
+      const addClaim = function (pr, k) {
+        if (!pr || !pr.bmhId) return;
+        const id = String(pr.id || k || ''); if (claimSeen.has(id)) return; claimSeen.add(id);
+        const st = String(pr.status || '').toLowerCase(); if (st === 'cancelled' || st === 'rejected') return;
+        let ins = false; try { ins = isInsuranceLikeMode((pr.mode || '') + ' ' + (pr.ins || '')); } catch (e) {}
+        if (!ins || String(pr.from || '').toLowerCase() === 'tpa patient share') return;
+        const desc = String(pr.procedure || pr.for || '');
+        if (!payFamilies(desc).length) return;
+        const date = localDateKey(pr.date || pr.createdAt || '');
+        const list = m.get(pr.bmhId) || []; list.push({ desc: desc, date: date, amount: Number(pr.claimedAmount || pr.amount || 0), eye: pr.eye || eyeOf(desc), claim: String(pr.ins || pr.mode || 'Cashless'), patient: pr.patient || '', dept: pr.dept || '', centre: pr.centre || '', mobile: pr.mobile || '' }); m.set(pr.bmhId, list);
+      };
+      try { (PAY_REQUESTS || []).forEach(function (pr) { addClaim(pr); }); } catch (e) {}
+      const q = function (st) { try { return window.FBDB ? window.FBDB.ref('payRequests').orderByChild('status').equalTo(st).once('value').then(function (snap) { const v = snap.val() || {}; Object.keys(v).forEach(function (k) { addClaim(v[k], k); }); }).catch(function () {}) : Promise.resolve(); } catch (e) { return Promise.resolve(); } };
+      return Promise.all([q('pending'), q('partial'), q('paid')]).then(function () { payIndex = m; scheduleRxRerender(0); });
     }).catch(function () {}).finally(function () { payLoading = false; });
   }
   function payMatches(proc, desc) {
@@ -55529,6 +55543,28 @@ window.addEventListener('DOMContentLoaded', function() {
       row.pay = row.rx ? null : findPayDone(row);
       if ((row.rx || row.pay) && row.status !== 'done') row.status = 'done';
     });
+    // 2b. Sitting procedures done (paid at reception or an ECHS / TPA claim) with no advice on record
+    if (payIndex) {
+      const haveFam = new Set(rows.filter(function (r) { return sitFam(r.proc); }).map(function (r) { return r.bmhId + '|' + sitFam(r.proc); }));
+      payIndex.forEach(function (list, bmhId) {
+        const firstByFam = {};
+        (list || []).forEach(function (e) { const f = e && sitFam(e.desc); if (!f || !e.date) return; if (!firstByFam[f] || e.date < firstByFam[f].date) firstByFam[f] = e; });
+        Object.keys(firstByFam).forEach(function (f) {
+          if (haveFam.has(bmhId + '|' + f)) return;
+          const e = firstByFam[f], p = poolById.get(bmhId) || {};
+          const dept = (function () { try { return normalizeQueueDeptForUser(e.dept || p.dept || (f === 'ipl' ? 'ophtho' : 'skin')); } catch (x) { return e.dept || (f === 'ipl' ? 'ophtho' : 'skin'); } })();
+          const proc = String(e.desc || '').replace(/^(new|follow[\s-]*up)\s+/i, '').trim() || f.toUpperCase();
+          const key = rowKey(bmhId, dept, proc);
+          if (byKey.has(key)) return;
+          const row = { key: key, bmhId: bmhId, patient: p.name || e.patient || '—', mobile: p.mob || e.mobile || '', ageSex: '—', centre: p.centre || e.centre || '',
+            dept: dept, proc: proc, eye: e.eye || '', advisedDate: e.date, doctor: '', isTest: false, dropped: false, source: 'sitting' };
+          row.ot = null; row.status = 'advised';
+          row.sit = sittingInfo(row);
+          if (row.sit && row.sit.complete) row.status = 'done';
+          rows.push(row); byKey.set(key, row); haveFam.add(bmhId + '|' + f);
+        });
+      });
+    }
     // 3. Operated / booked patients with no advice on record
     ots.forEach(function (o) {
       if (usedOt.has(o)) return;
@@ -55687,7 +55723,7 @@ window.addEventListener('DOMContentLoaded', function() {
   function sittingCell(r) {
     const s = r.sit, k = esc(r.key);
     const dots = Array.from({ length: Math.max(s.planned, s.done) }).map(function (_, i) { return '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:2px;background:' + (i < s.done ? '#1a8c3c' : '#d8dee6') + '"></span>'; }).join('');
-    const list = s.dates.map(function (d, i) { return (i + 1) + ') ' + fmt(d) + (s.src[d] === 'Paid' ? ' (paid)' : ''); }).join(' · ');
+    const list = s.dates.map(function (d, i) { return (i + 1) + ') ' + fmt(d) + (s.src[d] === 'Paid' ? ' (paid)' : / claim$/.test(String(s.src[d] || '')) ? ' (' + esc(s.src[d]) + ')' : ''); }).join(' · ');
     return '<div style="font-weight:800;font-size:11.5px">' + (s.complete ? '<span class="badge bd-green">All ' + s.planned + ' sittings done</span>' : (s.done ? 'Sitting ' + s.done + ' of ' + s.planned + ' done' : 'No sitting yet (' + s.planned + ' planned)')) + '</div>'
       + '<div style="margin-top:3px">' + dots + '</div>'
       + (list ? '<div style="font-size:10px;color:var(--g1);margin-top:3px;line-height:1.35">' + esc(list) + (s.extra ? ' · ' + (s.extra > 0 ? '+' : '') + s.extra + ' entered by hand' : '') + '</div>' : (s.extra ? '<div style="font-size:10px;color:var(--g1)">' + s.extra + ' entered by hand</div>' : ''))
