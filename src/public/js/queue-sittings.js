@@ -120,6 +120,10 @@
     booking[s.key + s.nextNo] = 1;
     var aptId = 'A' + Date.now() + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
     var slot = db().ref('sittingPlans/' + s.key + '/booked/' + s.nextNo);
+    // the patient already has an appointment in this department on that day: use it, never book a second one
+    var dup = null;
+    try { if (typeof window.bmhFindDuplicateAppointment === 'function') dup = window.bmhFindDuplicateAppointment({ bmhId: p.bmhId, date: s.nextDay, dept: s.dept, doctor: p.assignedDoctor || p.doctor || '' }); } catch (e) {}
+    if (dup) { var dupId = String(dup._key || dup.id || ''); if (dupId) slot.transaction(function (cur) { return cur ? undefined : dupId; }, function () {}); return; }
     slot.transaction(function (cur) { return cur ? undefined : aptId; }, function (err, committed) {
       if (err || !committed) return;
       var doctor = p.assignedDoctor || p.doctor || (me() && me().name) || '';
@@ -131,7 +135,7 @@
         status: 'booked', source: 'sittings', sittingKey: s.key, sittingNo: s.nextNo, appointmentMode: 'In person',
         bookedAt: new Date().toISOString(), bookedBy: (me() && (me().name || me().username)) || '' };
       db().ref('appointments/' + aptId).set(apt).then(function () {
-        try { if (Array.isArray(window.APPOINTMENTS) && !APPOINTMENTS.some(function (a) { return a && a.id === aptId; })) APPOINTMENTS.push(Object.assign({ _key: aptId }, apt)); } catch (e) {}
+        try { if (Array.isArray(APPOINTMENTS) && !APPOINTMENTS.some(function (a) { return a && a.id === aptId; })) APPOINTMENTS.push(Object.assign({ _key: aptId }, apt)); } catch (e) {}
       }).catch(function () { slot.set(null).catch(function () {}); });
     });
   }
@@ -141,7 +145,7 @@
     db().ref('sittingPlans/' + s.key + '/booked/' + s.nextNo).once('value').then(function (snap) { var id = snap.val(); if (id) moveBookedId(s, String(id), newDay, cancel); }).catch(function () {});
   }
   function moveBookedId(s, id, newDay, cancel) {
-    var a = null; try { a = (window.APPOINTMENTS || []).find(function (x) { return x && (x.id === id || x._key === id); }); } catch (e) {}
+    var a = null; try { a = (typeof APPOINTMENTS !== 'undefined' ? APPOINTMENTS : (window.APPOINTMENTS || [])).find(function (x) { return x && (x.id === id || x._key === id); }); } catch (e) {}
     if (a && /done|seen|arrived|completed|cancel/i.test(String(a.status || ''))) return;
     if (cancel) {
       db().ref('appointments/' + id).update({ status: 'cancelled', cancelledReason: 'No more sittings planned', updatedAt: new Date().toISOString() }).catch(function () {});

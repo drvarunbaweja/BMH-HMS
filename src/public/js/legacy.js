@@ -5525,6 +5525,8 @@ function bookFollowup() {
     leadPhone: window.CURRENT_LEAD?.phone || window.CURRENT_LEAD?.mobile || '',
     leadSource: window.CURRENT_LEAD?.source || ''
   };
+  const dupeFu = bmhFindDuplicateAppointment(apt);
+  if (dupeFu) { showToast(bmhDuplicateAptMessage(dupeFu), 'w'); return; }
   APPOINTMENTS.push(apt);
   // Save to Firebase
   if(typeof saveAppointmentToFirebase==='function') saveAppointmentToFirebase(apt);
@@ -5718,6 +5720,8 @@ function bookApt() {
     status: 'booked',
     createdBy: window.CURRENT_USER?.username || 'reception'
   };
+  const dupeApt = bmhFindDuplicateAppointment(apt);
+  if (dupeApt) { showToast(bmhDuplicateAptMessage(dupeApt), 'w'); return; }
   APPOINTMENTS.push(apt);
   if(typeof saveAppointmentToFirebase==='function') saveAppointmentToFirebase(apt);
   showToast('📅 Appointment booked — '+patient+' on '+normalizedDate.dateObj.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})+' at '+time+(time!==requestedTime?' (next available slot)':'')+(normalizedDate.shifted?' (moved from Sunday)':'')+' ✓','s');
@@ -26927,6 +26931,8 @@ function bookFollowupApt(date, n, unit, deptKey) {
     status:'booked', bookedAt:new Date().toISOString(),
     source:'hospital', appointmentMode:'In person'
   };
+  const dupeQ = bmhFindDuplicateAppointment(apt);
+  if (dupeQ) { showToast(bmhDuplicateAptMessage(dupeQ), 'w'); return; }
   apt.time = getNextAvailableApptSlotFrom(apt.date, apt.doctor, getNearestAppointmentSlot(apt.date), apt.centre);
   APPOINTMENTS.push(apt);
   if(window.FBDB) fbSet('appointments/'+apt.id, apt);
@@ -30893,9 +30899,10 @@ function scheduleDefaultSurgeryFollowups(otCase) {
   const made = [];
   dayOffsets.forEach(function (cfg) {
     const dt = new Date(baseDate.getTime() + cfg.days * 24 * 60 * 60 * 1000);
-    const iso = localDateKey(dt);
+    const iso = adjustAppointmentDateForSunday(localDateKey(dt)).date || localDateKey(dt);
     const existing = (APPOINTMENTS || []).find(function (a) {
-      return a.bmhId === c.bmhId && a.date === iso && a.type === 'post-op' && /post-op/i.test(String(a.purpose || ''));
+      return a && a.bmhId === c.bmhId && getAppointmentDate(a) === iso && isActiveAppointment(a)
+        && (a.type === 'post-op' || a.source === 'ot-followup-template' || /review|post-op/i.test(String(a.purpose || '')));
     });
     const apt = existing || {
       id: 'APT' + Date.now() + Math.random().toString(36).slice(2, 5),
@@ -44186,7 +44193,48 @@ function repairErroneouslyCancelledTodayDues() {
 }
 
 // ── APPOINTMENTS ─────────────────────────────────────────────
+// Duplicate guard (v8.0): an active appointment for the same patient on the same date in the same department
+// (or with the same doctor when a department is not recorded) means a new one is not created.
+function bmhAptDeptKey(a) {
+  const d = String(a?.dept || a?.department || '').trim();
+  if (d) { try { const k = normalizeDeptKeyForQueue(d); if (k) return k; } catch (e) {} }
+  const byDoc = { 'Dr. Varun Baweja':'ophtho','Dr. Geeta Baweja':'obg','Dr. Namrata Baweja':'obg','Dr. Tarun Baweja':'psych','Dr. Pooja Baweja':'skin' };
+  return byDoc[String(a?.doctor || '').trim()] || '';
+}
+function bmhFindDuplicateAppointment(apt) {
+  const bmhId = String(apt?.bmhId || '').trim().toUpperCase();
+  if (!/^BMSH-\d+$/.test(bmhId)) return null;
+  const date = getAppointmentDate(apt); if (!date) return null;
+  let date2 = date;
+  try { const adj = adjustAppointmentDateForSunday(date); if (adj && adj.date) date2 = adj.date; } catch (e) {}
+  const key = String(apt.id || apt._key || '');
+  const dept = bmhAptDeptKey(apt), doc = String(apt.doctor || '').trim();
+  const pool = (Array.isArray(APPOINTMENTS) ? APPOINTMENTS : []).concat(Array.isArray(window.APPOINTMENTS) && window.APPOINTMENTS !== APPOINTMENTS ? window.APPOINTMENTS : []);
+  return pool.find(function (a) {
+    if (!a || a === apt) return false;
+    const ak = String(getAppointmentKey(a) || a.id || '');
+    if (key && (ak === key || String(a.id || '') === key)) return false;
+    if (String(a.bmhId || '').trim().toUpperCase() !== bmhId) return false;
+    const ad0 = getAppointmentDate(a);
+    if ((ad0 !== date && ad0 !== date2) || !isActiveAppointment(a)) return false;
+    const ad = bmhAptDeptKey(a);
+    if (dept && ad) return dept === ad;
+    return !!doc && String(a.doctor || '').trim() === doc;
+  }) || null;
+}
+window.bmhFindDuplicateAppointment = bmhFindDuplicateAppointment;
+function bmhDuplicateAptMessage(dup) {
+  return '⚠️ ' + (dup.patient || dup.bmhId || 'Patient') + ' already has an appointment on ' + formatFollowupDisplayDate(getAppointmentDate(dup)) + (getAppointmentTime(dup) ? ' at ' + normalizeAptTimeLabel(getAppointmentTime(dup)) : '') + (dup.doctor ? ' with ' + dup.doctor : '') + ' — not booked again';
+}
 function saveAppointmentToFirebase(apt) {
+  const dupe = bmhFindDuplicateAppointment(apt);
+  if (dupe && !apt._key) {
+    // a new appointment that repeats an existing one: take it back out of the list, keep the existing one
+    try { const i = APPOINTMENTS.indexOf(apt); if (i >= 0) APPOINTMENTS.splice(i, 1); } catch (e) {}
+    try { showToast(bmhDuplicateAptMessage(dupe), 'w'); } catch (e) {}
+    try { renderAptDay && renderAptDay(); } catch (e) {}
+    return false;
+  }
   const key = apt.id || fbKey();
   const normalizedDate = adjustAppointmentDateForSunday(getAppointmentDate(apt));
   const date = normalizedDate.date;
@@ -54011,9 +54059,7 @@ function saveVisit(dept, opts) {
         const normalizedFu = adjustAppointmentDateForSunday(rawFuD);
         const fuD = normalizedFu.date;
         if (fuD && !opts.autosave) {
-          const alreadyBooked = APPOINTMENTS.find(function (a) {
-            return a.bmhId === bmhId && a.date === fuD && a.status !== 'cancelled';
-          });
+          const alreadyBooked = bmhFindDuplicateAppointment({ bmhId: bmhId, date: fuD, dept: dept, doctor: visit.doctor || CURRENT_USER?.name || '' });
           if (!alreadyBooked) {
             const fuDoctor = visit.doctor || CURRENT_USER?.name || '';
             const fuCentre = normalizeAppointmentCentreValue(visit.centre || CURRENT_USER?.centre || 'CHD');
