@@ -12,7 +12,7 @@
 (function () {
   'use strict';
   try { if (localStorage.getItem('bmh_bill_day_review_off') === '1') return; } catch (e) {}
-  var SK = 'bmh_bill_del', SK_BIN = 'bmh_bill_bin', MS = 30 * 60e3, REC = 'deletedBillRecords', EDT = 'billEditRecords';
+  var SK = 'bmh_bill_del', SK_BIN = 'bmh_bill_bin', SK_EMPTY = 'bmh_bill_empty', MS = 30 * 60e3, REC = 'deletedBillRecords', EDT = 'billEditRecords';
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function rs(n) { return '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN'); }
   function toast(m, t) { try { showToast(m, t || 'i'); } catch (e) {} }
@@ -58,18 +58,24 @@
       if (pin == null) return false;
       var len = pin.length === 6 ? 6 : 4;
       return window.bmhReportPinVerify(pin, len).then(function (ok) {
-        if (!ok) return false;
-        grant(SK);
-        if (len === 6) { grant(SK_BIN); toast('Bills open · deleted bills shown (30 minutes)', 's'); } else toast('Bills open for 30 minutes', 's');
+        if (!ok) { toast('Wrong PIN', 'w'); return false; }
+        if (len === 6) { grant(SK); grant(SK_BIN); } else grant(SK_EMPTY);
         try { buttons(); } catch (e) {}
         return true;
       });
     });
   }
+  // v8.3: Review bills and Deleted bills ask one "PIN". The full PIN shows the bills; the short PIN opens the same
+  // screens with nothing in them. Either stays open for 30 minutes on this computer.
+  function fullOk() { if (!finOk()) return false; if (!sess(SK)) grant(SK); return true; }
+  function emptyOk() { return sess(SK_EMPTY); }
   function needPin() {
     if (!isAdmin()) { toast('Only admin can review bills', 'w'); return Promise.resolve(false); }
-    if (unlocked()) return Promise.resolve(true);
-    return askPin('Needed to review, edit and delete bills. It stays open for 30 minutes on this computer.');
+    if (fullOk() || emptyOk()) return Promise.resolve(true);
+    return askPin('Enter the PIN.');
+  }
+  function emptyView(id, title) {
+    modal(id, title, '<div style="padding:34px 18px;text-align:center;color:#777;font-size:14px">Nothing to show.</div>');
   }
   function delPin() {
     if (!isAdmin()) { toast('Only admin can delete bills', 'w'); return Promise.resolve(0); }
@@ -82,8 +88,8 @@
   }
   function needBin() {
     if (!isAdmin()) return Promise.resolve(false);
-    if (finOk()) return Promise.resolve(true);
-    return askPin('Enter the PIN.').then(function () { return finOk(); });
+    if (fullOk() || emptyOk()) return Promise.resolve(true);
+    return askPin('Enter the PIN.');
   }
 
   // ── what kind of bill it is ──
@@ -238,6 +244,7 @@
   window.bmhBillDayReview = function () {
     needPin().then(function (ok) {
       if (!ok) return;
+      if (!fullOk()) { emptyView('bdr-ov', '🗂 Review bills'); return; }
       if (!V.day) { var y = new Date(); y.setDate(y.getDate() - 1); V.day = ymd(y); }
       if (!V.to || V.to < V.day) V.to = V.day;
       var ov = modal('bdr-ov', '🗂 Review bills',
@@ -248,7 +255,7 @@
         + '<label style="font-size:11px;font-weight:800;color:#555">Centre<br><select id="bdr-centre" style="font-size:13px"><option value="">Both</option><option value="RPR"' + (V.centre === 'RPR' ? ' selected' : '') + '>Ropar</option><option value="CHD"' + (V.centre === 'CHD' ? ' selected' : '') + '>Chandigarh</option></select></label>'
         + '<label style="font-size:11px;font-weight:800;color:#555;flex:1;min-width:180px">Reason for deleting<br><input type="text" id="bdr-reason" value="Entered wrongly" style="font-size:13px;width:100%"></label>'
         + '<button type="button" class="btn btn-sm" id="bdr-del" style="background:#c62828;color:#fff">🗑 Delete selected (0)</button>'
-        + (finOk() ? '<button type="button" class="btn btn-sm btn-outline" onclick="bmhDeletedBills()">🗑 Deleted bills</button>' : '') + '</div>'
+        + '<button type="button" class="btn btn-sm btn-outline" onclick="bmhDeletedBills()">🗑 Deleted bills</button></div>'
         + '<div id="bdr-list"><div style="padding:18px;text-align:center;color:#777">Loading…</div></div>');
       ov.querySelector('#bdr-day').onchange = function () { V.day = this.value; if (!V.to || V.to < V.day) { V.to = V.day; ov.querySelector('#bdr-to').value = V.to; } load(); };
       ov.querySelector('#bdr-to').onchange = function () { V.to = this.value < V.day ? V.day : this.value; this.value = V.to; load(); };
@@ -425,7 +432,7 @@
 
   // ── the hidden copies (6-digit PIN) ──
   window.bmhDeletedBills = function () {
-    needBin().then(function (ok) { if (ok) openBin(); });
+    needBin().then(function (ok) { if (!ok) return; if (fullOk()) openBin(); else emptyView('bdr-bin', '🗑 Deleted bills'); });
   };
   function openBin() {
     var ov = modal('bdr-bin', '🗑 Deleted bills (hidden copies)', '<div id="bdr-bin-list"><div style="padding:18px;text-align:center;color:#777">Loading…</div></div>');
@@ -493,7 +500,7 @@
     if (!isAdmin()) { if (bar) bar.remove(); return; }
     if (!bar) { bar = document.createElement('div'); bar.id = 'bdr-bar'; bar.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin:-2px 0 10px'; res.parentNode.insertBefore(bar, res); }
     var html = '<button type="button" class="btn btn-sm btn-outline" onclick="bmhBillDayReview()">🗂 Review bills</button>'
-      + (finOk() ? '<button type="button" class="btn btn-sm btn-outline" onclick="bmhDeletedBills()">🗑 Deleted bills</button>' : '');
+      + '<button type="button" class="btn btn-sm btn-outline" onclick="bmhDeletedBills()">🗑 Deleted bills</button>';
     if (bar.innerHTML !== html) bar.innerHTML = html;
   }
   setInterval(function () { try { buttons(); } catch (e) {} }, 3000);
