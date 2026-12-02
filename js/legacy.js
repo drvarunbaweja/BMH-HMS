@@ -20597,6 +20597,26 @@ function bmhShowCentreTpaDue(centreCode, deptKey) {
   openM('m-centre-tpa');
 }
 window.bmhShowCentreTpaDue = bmhShowCentreTpaDue;
+// v9.0: this computer keeps only its own centre's receipts live (Ropar or Chandigarh), so the Two-Centre View now reads
+// the chosen day's receipts for both centres straight from the database (one live connection for that day).
+window._bmhCentresDay = window._bmhCentresDay || { day: '', ref: null, cb: null, rows: null };
+function bmhCentresDayRows(day) {
+  const st = window._bmhCentresDay;
+  if (!window.FBDB || !day) return [];
+  if (st.day !== day) {
+    try { if (st.ref && st.cb) st.ref.off('value', st.cb); } catch (e) {}
+    st.day = day; st.rows = null;
+    st.ref = window.FBDB.ref('transactions/' + day);
+    st.cb = function (snap) {
+      const v = snap.val() || {};
+      st.rows = Object.keys(v).map(function (k) { const r = v[k]; return r && typeof r === 'object' ? Object.assign({}, r, { id: r.id || k }) : null; }).filter(Boolean);
+      try { if (document.getElementById('pg-centres')?.classList.contains('active')) renderCentresView(); } catch (e) {}
+    };
+    st.ref.on('value', st.cb, function () {});
+  }
+  return st.rows || [];
+}
+window.bmhCentresDayRows = bmhCentresDayRows;
 function renderCentresView() {
   const dateEl = document.getElementById('centres-date');
   const today = localDateKey(new Date());
@@ -20653,6 +20673,15 @@ function renderCentresView() {
     return centreCodes.includes(normalizeAppointmentCentreValue(p.centre || 'CHD')) && patientHasVisitOnSelectedDate(p);
   });
   const selectedTxn = bmhGetCollectionTransactionsForDate(centreCodes, selectedDate);
+  try {
+    const haveIds = new Set(selectedTxn.map(function (t) { return String(t?.id || ''); }));
+    bmhCentresDayRows(selectedDate).forEach(function (t) {
+      if (!t || haveIds.has(String(t.id || ''))) return;
+      if (!centreCodes.includes(normalizeAppointmentCentreValue(t.centre || 'CHD'))) return;
+      if (typeof isCollectionDashboardTxn === 'function' && !isCollectionDashboardTxn(t)) return;
+      haveIds.add(String(t.id || '')); selectedTxn.push(t);
+    });
+  } catch (e) {}
   window._bmhCentreTpaRows = null;
   const selectedClaims = getDisplayTpaClaims().filter(function (r) {
     return centreCodes.includes(normalizeAppointmentCentreValue(r.centre || 'CHD')) && String(r.status || '').toLowerCase() !== 'paid';
@@ -20721,6 +20750,19 @@ function renderCentresView() {
       const consultPatients = uniquePatientsById(deptPatients.filter(function (p) {
         return !/diagnostic|investigation|procedure only|lab/i.test(String(p.purpose || ''));
       }));
+      // patients registered at the other centre are not loaded on this computer: count them from their consultation receipts
+      (function () {
+        const have = new Set(consultPatients.map(function (p) { return String(p.bmhId || p.id || '').trim(); }));
+        deptTxns.forEach(function (t) {
+          const id = String(t.bmhId || '').trim();
+          if (!id || have.has(id)) return;
+          const svc = String(t.service || t.for || '');
+          if (!transactionHasChargeCategory(t, 'consultation') && !/consult|follow|registration/i.test(svc)) return;
+          have.add(id);
+          consultPatients.push({ bmhId: id, name: t.patient || '', purpose: /follow/i.test(svc) ? 'Follow-up' : 'New Consultation', visitCount: /follow/i.test(svc) ? 2 : 1,
+            consultationNoFee: /no\s*fee/i.test(svc + ' ' + String(t.mode || '')) || Number(t.amount || 0) === 0 });
+        });
+      })();
       const newCount = consultPatients.filter(function (p) { return classifyVisitKind(p) === 'new'; }).length;
       const followCount = consultPatients.filter(function (p) { return classifyVisitKind(p) === 'followup'; }).length;
       const noFeeCount = consultPatients.filter(function (p) { return !!p.consultationNoFee; }).length;
