@@ -30062,8 +30062,16 @@ function saveTPAReceipt(prId) {
       notes: notes,
       patientDue: patientDue,
       status: pr.status,
+      ins: pr.ins || '',
+      mode: pr.mode || '',
+      insHistory: Array.isArray(pr.insHistory) ? pr.insHistory : null,
       updatedAt: new Date().toISOString()
     });
+    // a claim made from Practice Growth keeps its insurer there too, so editing its amount later does not bring the old name back
+    if (insNew && /^TPAPG-/.test(String(pr.id || ''))) {
+      const otId = String(pr.otCaseId || String(pr.id).replace(/^TPAPG-/, ''));
+      firebase.database().ref('practiceGrowth/amounts/' + otId).once('value').then(function (sn) { if (sn.val()) sn.ref.update({ ins: insNew }); }).catch(function () {});
+    }
   } catch (e) {}
   if (pt) {
     fbUpdate && fbUpdate('patients/' + pr.bmhId, { ins: pt.ins || '', policy: pt.policy || '', dx: diagnosis || pt.dx || '', balance: Math.max(0, patientDue || pt.balance || 0) });
