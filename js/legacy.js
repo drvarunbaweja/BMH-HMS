@@ -14872,10 +14872,17 @@ function renderTpaPage() {
   };
   const groups = [
     { key: 'echs-opd', title: 'ECHS — OPD', rows: [] },
-    { key: 'echs-surg', title: 'ECHS — Surgery', rows: [] },
-    { key: 'other', title: 'Other TPA / Insurance', rows: [] }
+    { key: 'echs-surg', title: 'ECHS — Surgery', rows: [] }
   ];
-  claims.forEach(function (r) { (isEchs(r) ? (isSurgClaim(r) ? groups[1] : groups[0]) : groups[2]).rows.push(r); });
+  const insGroups = {};
+  claims.forEach(function (r) {
+    if (isEchs(r)) { (isSurgClaim(r) ? groups[1] : groups[0]).rows.push(r); return; }
+    const name = bmhTpaInsurerLabel(r);
+    const k = 'ins-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    (insGroups[k] = insGroups[k] || { key: k, title: name, rows: [] }).rows.push(r);
+  });
+  Object.keys(insGroups).sort(function (a, b) { return insGroups[a].title.localeCompare(insGroups[b].title); }).forEach(function (k) { groups.push(insGroups[k]); });
+  window._bmhTpaGroups = groups.filter(function (g) { return g.rows.length; });
   let openState = {};
   try { openState = JSON.parse(localStorage.getItem('bmh_tpa_groups_open') || '{}') || {}; } catch (e) {}
   const money = function (n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); };
@@ -14883,10 +14890,55 @@ function renderTpaPage() {
     const open = !!openState[g.key];
     const claimedT = g.rows.reduce(function (s, r) { return s + (Number(r.cashlessApprovedAmount || r.claimedAmount) || 0); }, 0);
     const pendingT = g.rows.filter(tpaOpen).reduce(function (s, r) { return s + tpaLeft(r); }, 0);
-    return `<tr style="cursor:pointer;background:var(--blue-lt,#e8f0fe)" onclick="bmhToggleTpaGroup('${g.key}')"><td colspan="9" style="padding:10px 12px;font-weight:900;color:var(--bmh-blue);font-size:13px">${open ? '▾' : '▸'} ${g.title} <span style="font-weight:700;color:var(--g1);font-size:11.5px;margin-left:8px">${g.rows.length} case${g.rows.length === 1 ? '' : 's'} · claimed ${money(claimedT)} · pending ${money(pendingT)}</span></td></tr>`
+    return `<tr style="cursor:pointer;background:var(--blue-lt,#e8f0fe)" onclick="bmhToggleTpaGroup('${g.key}')"><td colspan="9" style="padding:10px 12px;font-weight:900;color:var(--bmh-blue);font-size:13px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${open ? '▾' : '▸'} ${escapeHtmlConsent(g.title)} <span style="font-weight:700;color:var(--g1);font-size:11.5px;margin-left:8px">${g.rows.length} case${g.rows.length === 1 ? '' : 's'} · claimed ${money(claimedT)} · pending ${money(pendingT)}</span></span><button type="button" class="btn btn-xs btn-outline" onclick="event.stopPropagation();bmhPrintTpaGroups('${g.key}')">🖨 Print</button></div></td></tr>`
       + (open ? g.rows.map(rowHtml).join('') : '');
   }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--g1);padding:20px">No TPA / cashless cases yet</td></tr>';
 }
+// TPA / insurer name as written on the claim, tidied so "star health" and "Star Health " land in one group
+function bmhTpaInsurerLabel(r) {
+  const raw = String(r?.ins || r?.mode || '').replace(/\s+/g, ' ').trim();
+  if (!raw || /^(insurance|tpa|cashless|insurance\/tpa)$/i.test(raw)) return 'Insurer not entered';
+  return raw.replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); });
+}
+function bmhTpaInsurerNames() {
+  const seen = {}, out = [];
+  ['ECHS', 'CGHS', 'Ayushman Bharat'].concat((getDisplayTpaClaims() || []).map(bmhTpaInsurerLabel)).forEach(function (n) {
+    if (!n || n === 'Insurer not entered') return; const k = n.toLowerCase(); if (seen[k]) return; seen[k] = 1; out.push(n);
+  });
+  return out.sort();
+}
+window.bmhTpaInsurerNames = bmhTpaInsurerNames;
+// 🖨 one group, or all groups (each with its own total, then the grand total), A4 landscape
+function bmhPrintTpaGroups(key) {
+  const groups = (window._bmhTpaGroups || []).filter(function (g) { return !key || g.key === key; });
+  if (!groups.length) { showToast('Nothing to print', 'w'); return; }
+  const esc = function (v) { return escapeHtmlConsent(String(v == null ? '' : v)); };
+  const money = function (n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); };
+  const left = function (r) { return window.bmhTpaClaimLeft ? window.bmhTpaClaimLeft(r) : Math.max(0, (Number(r.approvedAmount) || Number(r.cashlessApprovedAmount || r.claimedAmount || r.amount) || 0) - (Number(r.receivedAmount) || 0)); };
+  const open = function (r) { const st = String(r.status || '').toLowerCase(); return (st === 'pending' || st === 'partial') && String(r.from || '').toLowerCase() !== 'tpa patient share'; };
+  let gClaim = 0, gRec = 0, gPend = 0, gN = 0;
+  const sections = groups.map(function (g) {
+    let tClaim = 0, tRec = 0, tPend = 0;
+    const rows = g.rows.map(function (r, i) {
+      const claimed = Number(r.cashlessApprovedAmount || r.claimedAmount) || 0, rec = Number(r.receivedAmount) || 0, pend = open(r) ? left(r) : 0;
+      tClaim += claimed; tRec += rec; tPend += pend;
+      const day = String(r.claimDate || r.date || r.createdAt || '').slice(0, 10);
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(day ? formatDateIN(day) : '') + '</td><td><b>' + esc(r.patient || '') + '</b><br><span class="m">' + esc(r.bmhId || '') + '</span></td><td>' + esc(r.policy || '') + '</td><td>' + esc(r.procedure || r.for || '') + (r.eye && r.eye !== 'N/A' ? ' · ' + esc(r.eye) : '') + '</td><td class="r">' + money(claimed) + '</td><td class="r">' + money(rec) + '</td><td class="r"><b>' + money(pend) + '</b></td><td>' + esc(r.status || 'pending') + '</td></tr>';
+    }).join('');
+    gClaim += tClaim; gRec += tRec; gPend += tPend; gN += g.rows.length;
+    return '<h2>' + esc(g.title) + ' <span>(' + g.rows.length + ' case' + (g.rows.length === 1 ? '' : 's') + ')</span></h2><table><thead><tr><th>#</th><th>Date</th><th>Patient</th><th>Policy / Pre-auth</th><th>Procedure</th><th class="r">Claimed</th><th class="r">Received</th><th class="r">Pending</th><th>Status</th></tr></thead><tbody>' + rows
+      + '</tbody><tfoot><tr><td colspan="5"><b>Total — ' + esc(g.title) + '</b></td><td class="r"><b>' + money(tClaim) + '</b></td><td class="r"><b>' + money(tRec) + '</b></td><td class="r"><b>' + money(tPend) + '</b></td><td></td></tr></tfoot></table>';
+  }).join('');
+  const grand = groups.length > 1 ? '<table class="g"><tr><td><b>All groups — ' + gN + ' cases</b></td><td class="r">Claimed <b>' + money(gClaim) + '</b></td><td class="r">Received <b>' + money(gRec) + '</b></td><td class="r">Pending <b>' + money(gPend) + '</b></td></tr></table>' : '';
+  const title = key ? groups[0].title : 'All TPA / Cashless cases';
+  const html = '<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;font-size:11px;color:#111}h1{font-size:16px;margin:0 0 2px;color:#1A3C6E}.sub{color:#555;margin-bottom:10px}h2{font-size:13px;color:#1A3C6E;margin:14px 0 5px}h2 span{font-weight:400;color:#555;font-size:11px}table{width:100%;border-collapse:collapse;margin-bottom:6px;page-break-inside:auto}tr{page-break-inside:avoid}th{background:#1A3C6E;color:#fff;text-align:left;padding:5px}td{border-bottom:1px solid #ddd;padding:4px 5px;vertical-align:top}.r{text-align:right}.m{font-family:monospace;font-size:9.5px;color:#0b7b8c}tfoot td{background:#eef2f7;border-top:2px solid #1A3C6E}table.g td{background:#fff6e6;border:1px solid #e3c27a;font-size:12px;padding:7px}</style></head><body>'
+    + '<h1>Baweja Multispeciality Hospital — ' + esc(title) + '</h1><div class="sub">Printed ' + esc(new Date().toLocaleString('en-IN')) + (CURRENT_USER?.name ? ' by ' + esc(CURRENT_USER.name) : '') + '</div>' + sections + grand + '</body></html>';
+  const w = window.open('', '_blank');
+  if (!w) { showToast('Allow pop-ups to print', 'w'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 400);
+}
+window.bmhPrintTpaGroups = bmhPrintTpaGroups;
 function bmhToggleTpaGroup(key) {
   let st = {};
   try { st = JSON.parse(localStorage.getItem('bmh_tpa_groups_open') || '{}') || {}; } catch (e) {}
@@ -29806,9 +29858,11 @@ function openTPACaseDetail(prId) {
       <div class="form-group" style="margin:0"><label class="fl">Diagnosis</label><input type="text" id="tpa-diagnosis" value="${escapeHtmlConsent(pr.diagnosis || pt.dx || pt.lastVisit?.dx || '')}" placeholder="Diagnosis"></div>
       <div class="form-group" style="margin:0"><label class="fl">Surgery / Procedure</label><input list="tpa-procedure-list" type="text" id="tpa-procedure-name" value="${escapeHtmlConsent(pr.procedure || pr.for || '')}" placeholder="Procedure / surgery"></div>
       <div class="form-group" style="margin:0"><label class="fl">Eye If Applicable</label><input type="text" id="tpa-eye" value="${escapeHtmlConsent(eyeValue)}" ${deptKey === 'ophtho' ? 'placeholder="Right / Left / Both"' : 'readonly'}></div>
+      <div class="form-group" style="margin:0"><label class="fl">TPA / Insurer / Scheme</label><input list="tpa-ins-list" type="text" id="tpa-ins" value="${escapeHtmlConsent(pr.ins || pr.mode || '')}" placeholder="e.g. ECHS, Star Health, CGHS"></div>
       <div class="form-group" style="margin:0"><label class="fl">Policy / Pre-auth No.</label><input type="text" id="tpa-policy-no" value="${escapeHtmlConsent(pr.policy || pt.policy || '')}" placeholder="Policy / pre-auth"></div>
       <div class="form-group" style="margin:0"><label class="fl">Claimed Amount ₹</label><input type="number" id="tpa-claimed-amt" value="${claimedAmount}" placeholder="0"></div>
     </div>
+    <datalist id="tpa-ins-list">${bmhTpaInsurerNames().map(function (n) { return `<option value="${escapeHtmlConsent(n)}"></option>`; }).join('')}</datalist>
     <datalist id="tpa-procedure-list">${procedureOptions.map(function (name) { return `<option value="${escapeHtmlConsent(name)}"></option>`; }).join('')}</datalist>
     <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px">
       <div class="form-group" style="margin:0"><label class="fl">Amount Credited ₹</label><input type="number" id="tpa-received-amt" value="${receivedAmount}" placeholder="0"></div>
@@ -29932,6 +29986,12 @@ function saveTPAReceipt(prId) {
   const procedure = toTitleCaseName(document.getElementById('tpa-procedure-name')?.value || '');
   const eye = toTitleCaseName(document.getElementById('tpa-eye')?.value || '');
   const policyNo = (document.getElementById('tpa-policy-no')?.value || '').trim();
+  const insNew = String(document.getElementById('tpa-ins')?.value || '').replace(/\s+/g, ' ').trim();
+  if (insNew && insNew !== String(pr.ins || '').trim()) {
+    pr.insHistory = (Array.isArray(pr.insHistory) ? pr.insHistory : []).concat([{ from: pr.ins || pr.mode || '', to: insNew, at: new Date().toISOString(), by: CURRENT_USER?.name || CURRENT_USER?.username || '' }]);
+    pr.ins = insNew;
+    if (!isInsuranceLikeMode(pr.mode || '')) pr.mode = 'Insurance'; // keeps the case in the tracker whatever the insurer is called
+  }
   const claimedAmount = Math.max(0, Number(document.getElementById('tpa-claimed-amt')?.value || pr.cashlessApprovedAmount || pr.claimedAmount || 0));
   const amt = Number(document.getElementById('tpa-received-amt')?.value || 0);
   const date = document.getElementById('tpa-received-date')?.value || todayKey();
@@ -29958,7 +30018,7 @@ function saveTPAReceipt(prId) {
   else pr.status = 'pending';
   const pt = PATIENTS.find(function (p) { return p.bmhId === pr.bmhId; });
   if (pt) {
-    pt.ins = pr.ins || pr.mode || pt.ins || '';
+    pt.ins = (insNew || pr.ins || pr.mode || pt.ins || '');
     pt.policy = policyNo || pt.policy || '';
     if (diagnosis) pt.dx = diagnosis;
   }
