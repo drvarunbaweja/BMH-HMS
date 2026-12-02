@@ -20724,14 +20724,38 @@ function renderCentresView() {
   const visiblePatients = (PATIENTS || []).filter(function (p) {
     return centreCodes.includes(normalizeAppointmentCentreValue(p.centre || 'CHD')) && patientHasVisitOnSelectedDate(p);
   });
-  const selectedTxn = bmhGetCollectionTransactionsForDate(centreCodes, selectedDate);
+  let selectedTxn = bmhGetCollectionTransactionsForDate(centreCodes, selectedDate);
   try {
-    const haveIds = new Set(selectedTxn.map(function (t) { return String(t?.id || ''); }));
-    bmhCentresDayRows(selectedDate).forEach(function (t) {
-      if (!t || haveIds.has(String(t.id || ''))) return;
-      if (!centreCodes.includes(normalizeAppointmentCentreValue(t.centre || 'CHD'))) return;
-      if (typeof isCollectionDashboardTxn === 'function' && !isCollectionDashboardTxn(t)) return;
-      haveIds.add(String(t.id || '')); selectedTxn.push(t);
+    // v9.2: the day's real receipts from the database (both centres). A stand-in row this computer made from a saved
+    // bill, a payment request or a queue fee (BILLTXN- / PRTXN- / SYNOPD-) is dropped when a real receipt covers it,
+    // so the same money is never counted twice.
+    const real = bmhCentresDayRows(selectedDate).filter(function (t) {
+      if (!t || !centreCodes.includes(normalizeAppointmentCentreValue(t.centre || 'CHD'))) return false;
+      return typeof isCollectionDashboardTxn !== 'function' || isCollectionDashboardTxn(t);
+    });
+    if (real.length) {
+      const amt = function (t) { return Math.round(Number(getNetTransactionAmount(t)) || 0); };
+      const isStandIn = function (t) { return /^(BILLTXN|PRTXN|SYNOPD)-/.test(String(t?.id || '')); };
+      const covered = function (x) {
+        if (!isStandIn(x)) return false;
+        return real.some(function (r) {
+          if (x.billId && r.billId && String(x.billId) === String(r.billId)) return true;
+          if (x.billNo && r.billNo && String(x.billNo) === String(r.billNo)) return true;
+          if (String(r.bmhId || '') !== String(x.bmhId || '')) return false;
+          if (/^SYNOPD-/.test(String(x.id))) return true;
+          return amt(r) === amt(x);
+        });
+      };
+      const realIds = new Set(real.map(function (t) { return String(t.id || ''); }));
+      selectedTxn = selectedTxn.filter(function (t) { return t && !realIds.has(String(t.id || '')) && !covered(t); }).concat(real);
+    }
+    // a bill payment saved under the visit's name ("New Consultation") but paying for a surgery or other item: show it
+    // under what it paid for
+    selectedTxn = selectedTxn.map(function (t) {
+      const al = Array.isArray(t?.chargeAllocations) ? t.chargeAllocations.filter(function (a) { return a && a.desc; }) : [];
+      const cats = (Array.isArray(t?.billCats) ? t.billCats : []).map(function (c) { return String(c || '').toLowerCase(); });
+      if (!al.length || cats.includes('consultation') || !/consult|registration|follow/i.test(String(t.service || ''))) return t;
+      return Object.assign({}, t, { service: al.map(function (a) { return a.desc; }).filter(function (d, i, arr) { return arr.indexOf(d) === i; }).join(' + ') });
     });
   } catch (e) {}
   window._bmhCentreTpaRows = null;
