@@ -8403,6 +8403,7 @@ function populateObgForm(visit) {
   window.OBG_COMPLAINT_DETAILS = Array.isArray(data?.mainComplaintDetails) ? JSON.parse(JSON.stringify(data.mainComplaintDetails)) : [];
   renderObgComplaintDetails();
   if(!data || typeof data !== 'object') {
+    const phEl = document.getElementById('obg-past-history'); if (phEl) phEl.value = '';
     const ancChk = document.getElementById('obg-track-anc');
     if (ancChk) ancChk.checked = false;
     restoreProcedureDoneState('obg', null);
@@ -8419,7 +8420,7 @@ function populateObgForm(visit) {
   return;
   }
   const mappings = {
-    'obg-lmp':'lmp','obg-blood-grp':'bloodGroup','obg-risk':'riskTag','obg-main-complaint':'mainComplaint','obg-systemic':'systemicDisease',
+    'obg-lmp':'lmp','obg-blood-grp':'bloodGroup','obg-risk':'riskTag','obg-main-complaint':'mainComplaint','obg-past-history':'pastHistory','obg-systemic':'systemicDisease',
     'obg-g':'g','obg-p':'p','obg-a':'a','obg-l':'l','obg-last-delivery':'lastDeliveryDate','obg-last-mode':'lastDeliveryMode',
     'obg-tri':'trimester','obg-anc-visit':'ancVisitType','obg-bp':'bp','obg-weight':'weight','obg-fhr':'fhr','obg-fh':'fundalHeight',
     'obg-present':'presentation','obg-urine-protein':'urineProtein','obg-urine-sugar':'urineSugar','obg-fetal-movement':'fetalMovement',
@@ -8434,6 +8435,13 @@ function populateObgForm(visit) {
     const el = document.getElementById(id);
     if(el && data[key] != null) el.value = data[key];
   });
+  // Past History stays with the patient: this visit's, else the last OBG visit's; never the previous patient's
+  (function () {
+    const ph = document.getElementById('obg-past-history'); if (!ph) return;
+    let v = data.pastHistory;
+    if (v == null) { try { const id = window.CURRENT_PATIENT?.bmhId; const lv = id && typeof getLatestSavedVisitForDept === 'function' ? getLatestSavedVisitForDept(id, 'obg') : null; v = lv && lv.pastHistory; } catch (e) {} }
+    ph.value = v || '';
+  })();
   OBG_OBS_FIELD_IDS.forEach(id => {
     const el = document.getElementById(id);
     if(el && data[id] != null) el.value = data[id];
@@ -40741,6 +40749,9 @@ window.printUnifiedRx = function(deptId) {
   }
   const cc = ccRows.join('; ');
   const obgComplaint = document.getElementById('obg-main-complaint')?.value || window.CURRENT_PATIENT?.lastVisit?.mainComplaint || '';
+  // OBG → Assessment → Past History (v9.5): printed under the chief complaints
+  const obgPastHistory = deptId === 'obg' ? String(document.getElementById('obg-past-history')?.value || window.CURRENT_PATIENT?.lastVisit?.pastHistory || '').trim() : '';
+  const obgPastHistoryHtml = obgPastHistory ? escapeHtmlConsent(obgPastHistory).replace(/\n+/g, '<br>') : '';
 
   // ── Collect drugs (fallback to latest saved visit when UI state is blank/stale at print time) ──
   const currentBmhId = window.CURRENT_PATIENT?.bmhId || document.getElementById((saveDept || deptId) + '-pt-uid')?.textContent?.trim() || document.getElementById('ophtho-pt-uid')?.textContent?.trim() || '';
@@ -41437,7 +41448,8 @@ window.printUnifiedRx = function(deptId) {
   const bmhPositiveFindingsHtml = bmhPositiveFindings.length
     ? bmhClinicalSection('Positive Findings', bmhPositiveFindings.map(escapeHtmlConsent).join('; '))
     : '';
-  const bmhComplaintHtml = bmhComplaint ? bmhClinicalSection('Chief Complaints', escapeHtmlConsent(bmhComplaint)) : '';
+  const bmhComplaintHtml = (bmhComplaint ? bmhClinicalSection('Chief Complaints', escapeHtmlConsent(bmhComplaint)) : '')
+    + (obgPastHistoryHtml ? bmhClinicalSection('Past History', obgPastHistoryHtml) : '');
   const bmhApprovedPreRxHtml = bmhObgHistoryHtml + bmhObgPresentHtml + bmhObgVitalsHtml
     + bmhEyeVitalsHtml + bmhEyeGlassHtml + bmhColourVisionHtml + bmhPositiveFindingsHtml;
   const bmhProcedureDoneHtml = procDonePrintLine
@@ -41728,6 +41740,9 @@ ${(!psychPrescriptionPrintOnly && ((incCC && cc) || (deptId==='obg' && obgIncCom
   (deptId==='psych' && psychChief) ? psychChief :
   skinChief
 )}</div>` : ''}
+${(!psychPrescriptionPrintOnly && obgPastHistoryHtml) ? `
+<div class="sec-divider"><span class="sec-label">Past History</span></div>
+<div class="cc-text">${obgPastHistoryHtml}</div>` : ''}
 
 ${(!psychPrescriptionPrintOnly && deptId!=='skin' && dxList.length && rxDesign === 'current') ? `
 <div class="sec-divider"><span class="sec-label">Diagnosis</span></div>
@@ -41949,6 +41964,7 @@ ${footerSrc ? `<div style="margin-top:10px;padding-top:8px;border-top:1px solid 
         patient: { name: ptName, id: ptId, ageSex: ptAge, date: today, centre: '', phone: String(ptMob || '').trim() },
         doctor: { name: doctorName, degrees: doctorDegrees, spec: doctorSpec, reg: doctorReg },
         complaint: (deptId === 'oe' && incCC && cc) ? cc : (deptId === 'obg' && obgIncComplaint && obgComplaint) ? obgComplaint : (deptId === 'skin' && skinChief) ? skinChief : (deptId === 'psych' && psychChief) ? psychChief : '',
+        pastHistory: obgPastHistory,
         findings: deptId === 'oe' && incPos && typeof buildOphthoPositiveFindingsList === 'function' ? (buildOphthoPositiveFindingsList() || [])
           : deptId === 'psych' ? psychMseRows.map(function (r) { return r.key + ': ' + r.value; })
           : deptId === 'skin' && String(skinDermoscopy || '').trim() ? ['Dermoscopy: ' + String(skinDermoscopy).trim()]
@@ -41961,7 +41977,10 @@ ${footerSrc ? `<div style="margin-top:10px;padding-top:8px;border-top:1px solid 
           rfODSph: rfODSph, rfODCyl: rfODCyl, rfODAx: rfODAx, rfOSSph: rfOSSph, rfOSCyl: rfOSCyl, rfOSAx: rfOSAx, addOD: addOD, addOS: addOS, ipdVal: showIpdLine ? ipdVal : ''
         } : null,
         obg: deptId === 'obg' ? {
-          present: obgIncAnc && obgAncOn ? obgPrescriptionPregnancySummary : null,
+          present: obgIncAnc && obgAncOn ? obgPrescriptionPregnancySummary
+            : (obgPrescriptionPregnancySummary && obgPrescriptionPregnancySummary.lmp
+              ? Object.assign({}, obgPrescriptionPregnancySummary, { title: 'Menstrual history', eddDates: '', gaDates: '', eddUsg: '', gaUsg: '' })
+              : null),
           vitals: obgIncVitals ? obgVitalsSummary.filter(function (r) { const v = String(r[1] == null ? '' : r[1]).trim(); return v && v !== '—' && v !== '/'; }) : [],
           history: obgIncObsHistory ? (obgPrescriptionPregnancySummary.historyLines.length ? obgPrescriptionPregnancySummary.historyLines : (obgObsHistoryFindings.length ? [{ label: 'History', text: obgObsHistoryFindings.join(' | ') }] : [])) : [],
           hb: obgIncAnc && obgAncOn && obgAncSummary ? obgAncSummary.hb : '',
@@ -54002,6 +54021,7 @@ function saveVisit(dept, opts) {
     visit.bloodGroup = obgVal('obg-blood-grp');
     visit.riskTag = obgVal('obg-risk');
     visit.mainComplaint = obgVal('obg-main-complaint');
+    visit.pastHistory = obgVal('obg-past-history');
     visit.mainComplaintDetails = JSON.parse(JSON.stringify(window.OBG_COMPLAINT_DETAILS || []));
     visit.systemicDisease = obgVal('obg-systemic');
     visit.lastDeliveryDate = obgVal('obg-last-delivery');
