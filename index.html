@@ -2571,6 +2571,7 @@
               <div class="form-group"><label class="fl">Blood Group</label><select id="obg-blood-grp"><option value="">— Select —</option><option>O+ve</option><option>A+ve</option><option>B+ve</option><option>AB+ve</option><option>O-ve</option><option>A-ve</option><option>B-ve</option><option>AB-ve</option></select></div>
               <div class="form-group"><label class="fl">High-Risk Tag</label><select id="obg-risk"><option value="">Low risk</option><option>GDM</option><option>Hypertensive disorder</option><option>FGR / SGA</option><option>Previous LSCS</option><option>Multiple pregnancy</option><option>Rh negative</option><option>Placenta previa</option><option>Preterm risk</option></select></div>
           <div class="form-group"><label class="fl" style="display:flex;align-items:center;justify-content:space-between">Primary Complaint <button type="button" onclick="addObgPrimaryComplaintOption()" style="background:var(--blue);color:#fff;border:none;border-radius:50%;width:16px;height:16px;font-size:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-weight:900;line-height:1">+</button></label><input type="text" id="obg-main-complaint" list="obg-main-complaint-list" placeholder="Type or select complaint" onchange="updateObgComputedFields()" onblur="saveObgPrimaryComplaintFromField()"><datalist id="obg-main-complaint-list"><option value="Routine Review"></option><option value="Amenorrhoea / Positive UPT"></option><option value="ANC Routine Review"></option><option value="Bleeding PV"></option><option value="Abdominal Pain"></option><option value="Decreased Fetal Movements"></option><option value="Infertility Evaluation"></option><option value="Irregular Cycles"></option><option value="White Discharge"></option><option value="Pelvic Pain"></option></datalist><div id="obg-primary-complaint-details" style="display:flex;flex-direction:column;gap:6px;margin-top:8px"></div></div>
+              <div class="form-group" id="obg-past-history-group"><label class="fl" style="display:flex;align-items:center;justify-content:space-between;gap:6px">Past History <span style="display:flex;gap:5px"><button type="button" class="btn btn-xs btn-outline" onclick="bmhObgPhOpenList()" title="Pick from saved templates">📋 Templates</button><button type="button" class="btn btn-xs btn-outline" onclick="bmhObgPhSaveCurrent()" title="Save what is typed as a template">💾 Save as template</button><button type="button" class="btn btn-xs btn-outline" onclick="bmhObgPhEdit('')" title="Create a new template">+ Add template</button></span></label><textarea id="obg-past-history" rows="2" placeholder="Past medical / surgical history — type, or pick a template" autocomplete="off" style="min-height:54px;font-size:12px"></textarea></div>
               <div class="form-group"><label class="fl">Systemic Disease</label><select id="obg-systemic"><option value="">None declared</option><option>Diabetes mellitus</option><option>Hypertension</option><option>Thyroid disorder</option><option>Epilepsy</option><option>Cardiac disease</option><option>Asthma</option><option>Anaemia</option><option>TB / chronic infection</option><option>Autoimmune disorder</option></select></div>
             </div>
 
@@ -6785,14 +6786,14 @@
 <span id="fb-status" style="position:fixed;bottom:8px;right:10px;width:8px;height:8px;border-radius:50%;background:#ccc;z-index:9999" title="Connecting…"></span>
 
 <!-- Download meter: must load before the Firebase SDKs so it sees their connection (off switch: bmh_netmeter_off) -->
-<script src="/BMH-HMS/js/net-meter.js?v=20261202-tvanon-v9.4"></script>
-<script src="/BMH-HMS/js/browser-check.js?v=20261202-tvanon-v9.4"></script>
-<script src="/BMH-HMS/js/auth-fetch.js?v=20261202-tvanon-v9.4"></script>
+<script src="/BMH-HMS/js/net-meter.js?v=20261203-obgph-v9.5"></script>
+<script src="/BMH-HMS/js/browser-check.js?v=20261203-obgph-v9.5"></script>
+<script src="/BMH-HMS/js/auth-fetch.js?v=20261203-obgph-v9.5"></script>
 <!-- ═══ FIREBASE COMPAT SDK (for legacy.js — remove after full migration) ═══ -->
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js"></script>
-<script src="/BMH-HMS/js/auth-watch.js?v=20261202-tvanon-v9.4"></script>
+<script src="/BMH-HMS/js/auth-watch.js?v=20261203-obgph-v9.5"></script>
 <script>
 // Bridge: initialise compat SDK so legacy.js helpers (fbSet/fbUpdate/fbPush etc.)
 // have window.FBDB available. The modular SDK in app.js runs separately.
@@ -6831,121 +6832,122 @@
 <div id="dx-dropdown" style="display:none;z-index:100000;background:#fff;border:2px solid var(--blue);border-radius:var(--rsm);max-height:280px;overflow-y:auto;box-shadow:var(--sh-md)"></div>
 
 <!-- ═══ MAIN APP SCRIPT (legacy — being migrated to modules) ═══ -->
-<script defer src="/BMH-HMS/js/storage-guard.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/rtdb-cache.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/fin-delta.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/drug-delta.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/fin-nocopy.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/money-change-log.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/legacy.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/login-lock.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/obg-chief-complaint.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/eye-history-compact.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/eye-tabs-compact.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/obg-tabs-compact.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/dept-rx-compact.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/queue-sittings.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/version-label.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/generic-suggest.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ot-surgeons.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/receipt-edit.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/pending-dues-report.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/centres-live.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/visit-procs.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/report-heads.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-remove-sent.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/queue-restore.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/followup-sos.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/bill-edit.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/send-no-surgery.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/lab-enter-next.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/upi-summary.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ot-iol-correct.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-transfer-heads.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-stock-use.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/staff-pin-admin.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-dept-lists.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-dept-guard.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-usage-track.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-atomic.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-stock-lock.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/echs-queue.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/lab-order-extras.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/tpa-auto-claims.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/dash-procedures.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/reception-new-charges.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/checkin-fee-choice.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/queue-protect.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/auto-reload.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/kerat-phase.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/obg-doctor-choice.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-sync.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ot-sync.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-education-brochures.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-education-brochures-more.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-education-sheets.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-education-sheets-more.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-education.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/bills-history.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/bills-day-review.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/call-staff.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/appointment-calls.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/rx-designs.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-nursing.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/rx-extras.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-care.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-meds.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-reminders.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-onesave.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-restore.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/crm.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/dues.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/bill-guard.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/lab-tools.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-scope.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-centre.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/store-manager.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/indent.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-lists.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/store-names.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/dept-lock.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-subheading-delete.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-heading.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/inv-transfer-stores.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/obg-discharge-date.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/pay-alert.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/stock-print.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/vendor-statement.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/vendor-guard.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/vendor-pay.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/vendor-bill-edit.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/vendor-merge.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/vendor-names.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/diagnostics.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/iol-cost.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/staff-admin.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/admin-pin.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/fb-signin.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/login-order.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ref-source.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/purpose-by-dept.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/dept-day-summary.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/admin-money-watch.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/patient-open.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/tpa-dues.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/tpa-preauth.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/queue-fix.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/recent-data.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/appt-delta.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/consent-delta.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ipd-live.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/practice-growth.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/audit-summary.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/ot-extra-procs.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/referrals-v2.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/fu-reminder-tuck.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/report-pins.js?v=20261202-tvanon-v9.4"></script>
-<script defer src="/BMH-HMS/js/lab-lite.js?v=20261202-tvanon-v9.4"></script>
+<script defer src="/BMH-HMS/js/storage-guard.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/rtdb-cache.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/fin-delta.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/drug-delta.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/fin-nocopy.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/money-change-log.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/legacy.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/login-lock.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/obg-chief-complaint.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/eye-history-compact.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/eye-tabs-compact.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/obg-tabs-compact.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/dept-rx-compact.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/obg-past-history.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/queue-sittings.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/version-label.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/generic-suggest.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ot-surgeons.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/receipt-edit.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/pending-dues-report.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/centres-live.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/visit-procs.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/report-heads.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-remove-sent.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/queue-restore.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/followup-sos.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/bill-edit.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/send-no-surgery.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/lab-enter-next.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/upi-summary.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ot-iol-correct.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-transfer-heads.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-stock-use.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/staff-pin-admin.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-dept-lists.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-dept-guard.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-usage-track.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-atomic.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-stock-lock.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/echs-queue.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/lab-order-extras.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/tpa-auto-claims.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/dash-procedures.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/reception-new-charges.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/checkin-fee-choice.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/queue-protect.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/auto-reload.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/kerat-phase.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/obg-doctor-choice.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-sync.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ot-sync.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-education-brochures.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-education-brochures-more.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-education-sheets.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-education-sheets-more.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-education.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/bills-history.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/bills-day-review.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/call-staff.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/appointment-calls.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/rx-designs.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-nursing.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/rx-extras.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-care.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-meds.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-reminders.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-onesave.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-restore.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/crm.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/dues.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/bill-guard.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/lab-tools.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-scope.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-centre.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/store-manager.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/indent.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-lists.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/store-names.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/dept-lock.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-subheading-delete.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-heading.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/inv-transfer-stores.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/obg-discharge-date.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/pay-alert.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/stock-print.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/vendor-statement.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/vendor-guard.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/vendor-pay.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/vendor-bill-edit.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/vendor-merge.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/vendor-names.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/diagnostics.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/iol-cost.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/staff-admin.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/admin-pin.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/fb-signin.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/login-order.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ref-source.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/purpose-by-dept.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/dept-day-summary.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/admin-money-watch.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/patient-open.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/tpa-dues.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/tpa-preauth.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/queue-fix.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/recent-data.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/appt-delta.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/consent-delta.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ipd-live.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/practice-growth.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/audit-summary.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/ot-extra-procs.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/referrals-v2.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/fu-reminder-tuck.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/report-pins.js?v=20261203-obgph-v9.5"></script>
+<script defer src="/BMH-HMS/js/lab-lite.js?v=20261203-obgph-v9.5"></script>
 
 <!-- ═══ QR DECODER BRIDGE ═══ -->
 

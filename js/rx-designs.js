@@ -214,7 +214,7 @@
     } else if (c.dept === 'obg') {
       var pr = obgPresent(c);
       if (pr) {
-        aside += '<h3>Present pregnancy</h3>';
+        aside += '<h3>' + esc(pr.title || 'Present pregnancy') + '</h3>';
         if (has(pr.gaDates) || has(pr.gaUsg)) aside += '<div class="ga"><b>' + esc(pr.gaDates || pr.gaUsg) + '</b><span>' + (has(pr.gaDates) ? 'by dates' : 'by USG') + (has(pr.gaDates) && has(pr.gaUsg) ? ' · ' + esc(pr.gaUsg) + ' by USG' : '') + '</span></div>';
         aside += '<div class="gpal"><div><b>' + val(pr.g) + '</b>G</div><div><b>' + val(pr.p) + '</b>P</div><div><b>' + val(pr.a) + '</b>A</div><div><b>' + val(pr.l) + '</b>L</div></div>';
         var kv = [['LMP', pr.lmp], ['EDD (dates)', pr.eddDates], ['EDD (USG)', pr.eddUsg]].filter(function (r) { return has(r[1]); });
@@ -227,6 +227,8 @@
     }
     var cc = listLines(c.complaint);
     if (cc.length) main += '<h3>Chief complaints</h3><ul class="p">' + cc.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    var phA = listLines(c.pastHistory || '');
+    if (phA.length) main += '<h3>Past history</h3><ul class="p">' + phA.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
     if (c.dept === 'obg' && c.obg && c.obg.history.length) main += '<h3>Obstetric history</h3><div class="hx">' + c.obg.history.map(function (h) { return '<div><b>' + esc(h.label) + ':</b> ' + esc(h.text) + '</div>'; }).join('') + '</div>';
     if (c.findings.length) main += '<h3>' + esc(c.findingsTitle || 'Positive findings') + '</h3><ul class="p">' + c.findings.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
     if (c.procDone) main += '<h3>Procedure done</h3><div style="font-size:9.4pt">' + esc(c.procDone) + '</div>';
@@ -317,6 +319,8 @@
     }
     var cc = listLines(c.complaint), boxes = [];
     if (cc.length) boxes.push('<div class="box"><h5>Chief complaints</h5><p>' + cc.map(esc).join('<br>') + '</p></div>');
+    var phB = listLines(c.pastHistory || '');
+    if (phB.length) boxes.push('<div class="box"><h5>Past history</h5><p>' + phB.map(esc).join('<br>') + '</p></div>');
     if (c.findings.length) boxes.push('<div class="box"><h5>' + esc(c.findingsTitle || 'Positive findings') + '</h5><p>' + c.findings.map(esc).join('<br>') + '</p></div>');
     if (c.procDone) boxes.push('<div class="box"><h5>Procedure done</h5><p>' + esc(c.procDone) + '</p></div>');
     if (c.dept === 'obg' && c.obg && has(c.obg.bloodGroup)) boxes.push('<div class="box"><h5>ANC record</h5><p>Blood group ' + esc(c.obg.bloodGroup) + (has(c.obg.hb) ? ' · Hb ' + esc(c.obg.hb) : '') + '</p></div>');
@@ -391,12 +395,14 @@
       var pr = obgPresent(c);
       if (pr) {
         var pc = [['G P A L', 'G' + (pr.g || 0) + ' P' + (pr.p || 0) + ' A' + (pr.a || 0) + ' L' + (pr.l || 0)], ['LMP', pr.lmp], ['EDD (dates)', pr.eddDates], ['GA (dates)', pr.gaDates], ['EDD (USG)', pr.eddUsg], ['GA (USG)', pr.gaUsg], ['Blood group', c.obg.bloodGroup], ['Hb', c.obg.hb]].filter(function (x) { return has(x[1]); });
-        h += '<div class="sec"><h4>Present pregnancy</h4><table class="d"><tr>' + pc.map(function (x) { return '<th>' + x[0] + '</th>'; }).join('') + '</tr><tr>' + pc.map(function (x, i) { return '<td' + (i === 0 || x[0] === 'GA (dates)' ? ' style="font-weight:700"' : '') + '>' + esc(x[1]) + '</td>'; }).join('') + '</tr></table></div>';
+        h += '<div class="sec"><h4>' + esc(pr.title || 'Present pregnancy') + '</h4><table class="d"><tr>' + pc.map(function (x) { return '<th>' + x[0] + '</th>'; }).join('') + '</tr><tr>' + pc.map(function (x, i) { return '<td' + (i === 0 || x[0] === 'GA (dates)' ? ' style="font-weight:700"' : '') + '>' + esc(x[1]) + '</td>'; }).join('') + '</tr></table></div>';
       }
       var vit = (c.obg && c.obg.vitals || []).filter(function (r) { return r[0] !== 'LMP'; });
       if (vit.length) h += '<div class="sec"><h4>Vitals</h4><table class="d"><tr>' + vit.map(function (r) { return '<th>' + esc(r[0]) + '</th>'; }).join('') + '</tr><tr>' + vit.map(function (r) { return '<td>' + esc(r[1]) + '</td>'; }).join('') + '</tr></table></div>';
       if (c.obg && c.obg.history.length) h += '<div class="sec"><h4>Obstetric history</h4><table class="d l">' + c.obg.history.map(function (x) { return '<tr><td class="k" style="width:28mm">' + esc(x.label) + '</td><td>' + esc(x.text) + '</td></tr>'; }).join('') + '</table></div>';
       if (cc.length) h += '<div class="sec"><h4>Complaints</h4><div style="font-size:9.4pt">' + cc.map(esc).join(' · ') + '</div></div>';
+      var phC = listLines(c.pastHistory || '');
+      if (phC.length) h += '<div class="sec"><h4>Past history</h4><div style="font-size:9.4pt">' + phC.map(esc).join(' · ') + '</div></div>';
     } else if (cc.length || c.findings.length) {
       h += '<div class="sec"><h4>Complaints' + (c.findings.length ? ' &amp; findings' : '') + '</h4><div class="cols">' + (cc.length ? '<p><b>Complaints:</b> ' + cc.map(esc).join(' · ') + '</p>' : '<p></p>') + (c.findings.length ? '<p><b>' + esc(c.findingsTitle || 'Findings') + ':</b> ' + c.findings.map(esc).join(' · ') + '</p>' : '') + '</div></div>';
     }
