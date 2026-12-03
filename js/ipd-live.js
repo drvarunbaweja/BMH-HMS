@@ -1,4 +1,8 @@
 /* BMH — IPD patients: one live connection instead of re-reading the whole list (v8.7, Dr Varun 2 Dec).
+ * v9.8 (3 Dec): the same for other lists the screens read whole again and again — plan templates (38 KB, read ~18
+ * times a day per computer: 14.7 MB on 3 Dec), payment requests (233 KB: 20 MB), OT cases, staff attendance and
+ * procedure follow-ups. These get the live connection from their SECOND whole-list read in a session (a list read
+ * only once, e.g. for a report, stays a plain read); IPD from the first, as before.
  * The IPD screens, the doctor queue and the IPD reminders read the whole active-IPD list
  * (ref('activeIpdPatients').once('value')) at login and again every minute or so. On 2 Dec the list was 70 KB
  * (7 patients) but computers downloaded 10–17 MB of it each (82 MB in all).
@@ -15,9 +19,11 @@
   if (!window.firebase || !firebase.database) return;
   var R = firebase.database.Reference.prototype;
   var prevOnce = R.once, prevOn = firebase.database.Query.prototype.on;
-  var ROOTS = { activeIpdPatients: true };
-  var LIVE = {};
-  var stats = window.BMH_IPD_LIVE = { started: 0, reads: 0, dropped: 0 };
+  // root -> number of whole-list reads in this session before the live connection starts
+  var ROOTS = { activeIpdPatients: 1, deptPlanTemplates: 2, payRequests: 2, otCases: 2, staffAttendance: 2, procedureFollowups: 2 };
+  var LIVE = {}, COUNT = {};
+  var stats = window.BMH_IPD_LIVE = { started: 0, reads: 0, dropped: 0, live: LIVE_LIST() };
+  function LIVE_LIST() { return function () { return Object.keys(LIVE).filter(function (k) { return LIVE[k]; }); }; }
 
   function pathOf(ref) { try { return decodeURIComponent(new URL(ref.toString()).pathname).replace(/^\/+|\/+$/g, ''); } catch (e) { return ''; } }
   function signedIn() {
@@ -40,7 +46,7 @@
     if (evt === 'value') {
       var path = pathOf(this);
       var isDefault = !this.queryIdentifier || this.queryIdentifier() === 'default';
-      if (ROOTS[path] && isDefault) { stats.reads++; keepLive(this, path); }
+      if (ROOTS[path] && isDefault) { stats.reads++; COUNT[path] = (COUNT[path] || 0) + 1; if (COUNT[path] >= ROOTS[path]) keepLive(this, path); }
     }
     return prevOnce.apply(this, arguments);
   };
