@@ -105,10 +105,24 @@
     try { sessionStorage.removeItem(SKEY); sessionStorage.removeItem(MARK); } catch (e) {}
     try { if (typeof window.logoutUser === 'function') window.logoutUser(); } catch (e) { console.warn('[login-lock] sign out', e); }
     listening = '';
+    // v9.9: then reload, so the login screen (and the next sign-in) is always the latest HMS version; the message is
+    // shown again after the reload
+    try { sessionStorage.setItem('bmh_signed_out_msg', '1'); } catch (e) {}
     setTimeout(function () {
       try { if (typeof window.showLoginErr === 'function') window.showLoginErr('This login was signed out on all computers by the administrator. Please sign in again.'); } catch (e) {}
     }, 300);
+    setTimeout(function () { try { location.reload(); } catch (e) {} }, 1500);
   }
+  // after that reload: show the message on the login screen
+  (function () {
+    var flag = null; try { flag = sessionStorage.getItem('bmh_signed_out_msg'); } catch (e) {}
+    if (!flag) return;
+    try { sessionStorage.removeItem('bmh_signed_out_msg'); } catch (e) {}
+    var n = 0, t = setInterval(function () {
+      if (++n > 40) return clearInterval(t);
+      if (typeof window.showLoginErr === 'function') { clearInterval(t); try { window.showLoginErr('This login was signed out on all computers by the administrator. Please sign in again.'); } catch (e) {} }
+    }, 250);
+  })();
 
   // ── 2c. the button in Settings ──
   function signOutOthers(btn) {
