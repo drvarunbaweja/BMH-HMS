@@ -14834,16 +14834,19 @@ function bmhFindChargeAndAdd() {
 function renderTpaPage() {
   const body = document.getElementById('tpa-case-body');
   if (!body) return;
-  const claims = getDisplayTpaClaims();
-  const totalClaimed = claims.reduce(function (s, r) {
-    const v = Number(r.cashlessApprovedAmount || r.claimedAmount) || 0;
+  try { bmhListenTpaOtherClaims(); } catch (e) {}
+  const claims = getDisplayTpaClaims({ all: true }).filter(function (r) { return String(r.from || '').toLowerCase() !== 'tpa patient share'; });
+  const totalClaimed = claims.filter(function (r) { return String(r.status || '').toLowerCase() !== 'rejected'; }).reduce(function (s, r) {
+    const v = Number(r.cashlessApprovedAmount || r.claimedAmount || r.amount) || 0;
     return s + v;
   }, 0);
   const received = claims.reduce(function (s, r) { return s + (Number(r.receivedAmount) || 0); }, 0);
   // same open claims and the same "left to receive" as Reports → Pending dues and Practice Growth
   const tpaLeft = function (r) { return window.bmhTpaClaimLeft ? window.bmhTpaClaimLeft(r) : Math.max(0, (Number(r.approvedAmount) || Number(r.cashlessApprovedAmount || r.claimedAmount || r.amount) || 0) - (Number(r.receivedAmount) || 0)); };
   const tpaOpen = function (r) { const st = String(r.status || '').toLowerCase(); return (st === 'pending' || st === 'partial') && String(r.from || '').toLowerCase() !== 'tpa patient share'; };
-  const pending = claims.filter(tpaOpen).reduce(function (s, r) { return s + tpaLeft(r); }, 0);
+  // pending = everything claimed (not rejected) less everything received on those claims
+  const receivedNonRej = claims.filter(function (r) { return String(r.status || '').toLowerCase() !== 'rejected'; }).reduce(function (s, r) { return s + (Number(r.receivedAmount) || 0); }, 0);
+  const pending = Math.max(0, totalClaimed - receivedNonRej);
   const rejected = claims.filter(function (r) { return r.status === 'rejected'; }).reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0);
   const set = function (id, val) { const el = document.getElementById(id); if (el) el.textContent = '₹' + Number(val || 0).toLocaleString('en-IN'); };
   set('tpa-total-claimed', totalClaimed);
@@ -14883,13 +14886,20 @@ function renderTpaPage() {
     { key: 'echs-surg', title: 'ECHS — Surgery', rows: [] }
   ];
   const insGroups = {};
+  const doneGroup = { key: 'tpa-received', title: '✅ Received in full', rows: [] };
+  const rejGroup = { key: 'tpa-rejected', title: '❌ Rejected', rows: [] };
   claims.forEach(function (r) {
+    const st = String(r.status || '').toLowerCase();
+    if (st === 'paid') { doneGroup.rows.push(r); return; }
+    if (st === 'rejected') { rejGroup.rows.push(r); return; }
     if (isEchs(r)) { (isSurgClaim(r) ? groups[1] : groups[0]).rows.push(r); return; }
     const name = bmhTpaInsurerLabel(r);
     const k = 'ins-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     (insGroups[k] = insGroups[k] || { key: k, title: name, rows: [] }).rows.push(r);
   });
   Object.keys(insGroups).sort(function (a, b) { return insGroups[a].title.localeCompare(insGroups[b].title); }).forEach(function (k) { groups.push(insGroups[k]); });
+  doneGroup.rows.sort(function (a, b) { return String(b.receivedDate || b.updatedAt || '').localeCompare(String(a.receivedDate || a.updatedAt || '')); });
+  groups.push(doneGroup, rejGroup);
   window._bmhTpaGroups = groups.filter(function (g) { return g.rows.length; });
   let openState = {};
   try { openState = JSON.parse(localStorage.getItem('bmh_tpa_groups_open') || '{}') || {}; } catch (e) {}
@@ -14898,7 +14908,11 @@ function renderTpaPage() {
     const open = !!openState[g.key];
     const claimedT = g.rows.reduce(function (s, r) { return s + (Number(r.cashlessApprovedAmount || r.claimedAmount) || 0); }, 0);
     const pendingT = g.rows.filter(tpaOpen).reduce(function (s, r) { return s + tpaLeft(r); }, 0);
-    return `<tr style="cursor:pointer;background:var(--blue-lt,#e8f0fe)" onclick="bmhToggleTpaGroup('${g.key}')"><td colspan="9" style="padding:10px 12px;font-weight:900;color:var(--bmh-blue);font-size:13px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${open ? '▾' : '▸'} ${escapeHtmlConsent(g.title)} <span style="font-weight:700;color:var(--g1);font-size:11.5px;margin-left:8px">${g.rows.length} case${g.rows.length === 1 ? '' : 's'} · claimed ${money(claimedT)} · pending ${money(pendingT)}</span></span><button type="button" class="btn btn-xs btn-outline" onclick="event.stopPropagation();bmhPrintTpaGroups('${g.key}')">🖨 Print</button></div></td></tr>`
+    const recT = g.rows.reduce(function (s, r) { return s + (Number(r.receivedAmount) || 0); }, 0);
+    const sumTxt = g.key === 'tpa-received' ? 'claimed ' + money(claimedT) + ' · received ' + money(recT)
+      : g.key === 'tpa-rejected' ? 'claimed ' + money(claimedT)
+      : 'claimed ' + money(claimedT) + (recT ? ' · received ' + money(recT) : '') + ' · pending ' + money(pendingT);
+    return `<tr style="cursor:pointer;background:${g.key === 'tpa-received' ? '#e7f6ec' : g.key === 'tpa-rejected' ? '#fdecec' : 'var(--blue-lt,#e8f0fe)'}" onclick="bmhToggleTpaGroup('${g.key}')"><td colspan="9" style="padding:10px 12px;font-weight:900;color:var(--bmh-blue);font-size:13px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${open ? '▾' : '▸'} ${escapeHtmlConsent(g.title)} <span style="font-weight:700;color:var(--g1);font-size:11.5px;margin-left:8px">${g.rows.length} case${g.rows.length === 1 ? '' : 's'} · ${sumTxt}</span></span><button type="button" class="btn btn-xs btn-outline" onclick="event.stopPropagation();bmhPrintTpaGroups('${g.key}')">🖨 Print</button></div></td></tr>`
       + (open ? g.rows.map(rowHtml).join('') : '');
   }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--g1);padding:20px">No TPA / cashless cases yet</td></tr>';
 }
@@ -44277,9 +44291,34 @@ function savePayRequestToFirebase(pr) {
 function isInsuranceLikeMode(value) {
   return /Insurance|TPA|PMJAY|CGHS|ECHS|Ayushman|Cashless/i.test(String(value || ''));
 }
-function getDisplayTpaClaims() {
+// v9.6: the live list of payment requests holds only "pending" ones, so a claim vanished as soon as money was entered.
+// Claims marked partial / paid / approved / rejected are now kept live as well (insurance ones only).
+window.BMH_TPA_OTHER = window.BMH_TPA_OTHER || {};
+function bmhListenTpaOtherClaims() {
+  if (window._bmhTpaOtherOn) return;
+  if (!window.FBDB) { setTimeout(bmhListenTpaOtherClaims, 2000); return; }
+  window._bmhTpaOtherOn = true;
+  ['partial', 'paid', 'approved', 'rejected'].forEach(function (st) {
+    try {
+      window.FBDB.ref('payRequests').orderByChild('status').equalTo(st).on('value', function (snap) {
+        const v = snap.val() || {}, keep = {};
+        Object.keys(v).forEach(function (k) { const r = v[k]; if (r && typeof r === 'object' && isInsuranceLikeMode(r.mode || r.ins || '')) keep[k] = Object.assign({ id: r.id || k }, r); });
+        window.BMH_TPA_OTHER[st] = keep;
+        try { if (document.getElementById('pg-tpa')?.classList.contains('active')) renderTpaPage(); } catch (e) {}
+      }, function () {});
+    } catch (e) {}
+  });
+}
+setTimeout(bmhListenTpaOtherClaims, 4000);
+function getDisplayTpaClaims(opts) {
   const centre = CURRENT_USER?.isAdmin ? null : (CURRENT_USER?.centre || 'CHD');
-  const liveClaims = (PAY_REQUESTS || []).filter(function (r) {
+  const other = window.BMH_TPA_OTHER || {};
+  const extra = [];
+  const pendingIds = new Set((PAY_REQUESTS || []).map(function (r) { return String(r?.id || ''); }));
+  (opts && opts.all ? ['partial', 'approved', 'paid', 'rejected'] : ['partial']).forEach(function (st) {
+    Object.values(other[st] || {}).forEach(function (r) { if (r && !pendingIds.has(String(r.id || ''))) { pendingIds.add(String(r.id || '')); extra.push(r); } });
+  });
+  const liveClaims = (PAY_REQUESTS || []).concat(extra).filter(function (r) {
     if (!isInsuranceLikeMode(r.mode || r.ins || '')) return false;
     if (centre && !rowMatchesCentre(r, centre, { allowUncentredToday: true })) return false;
     return true;

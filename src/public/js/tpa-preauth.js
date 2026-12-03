@@ -237,7 +237,7 @@
     var got = {};
     var add = function (v) { Object.keys(v || {}).forEach(function (k) { var r = v[k]; if (r && typeof r === 'object') { r.id = r.id || k; got[r.id] = r; } }); };
     var q = function (st) { try { return window.FBDB.ref('payRequests').orderByChild('status').equalTo(st).once('value').then(function (s) { add(s.val()); }).catch(function () {}); } catch (e) { return Promise.resolve(); } };
-    try { (window.getDisplayTpaClaims() || []).forEach(function (r) { if (r && r.id) got[r.id] = r; }); } catch (e) {}
+    try { (window.getDisplayTpaClaims({ all: true }) || []).forEach(function (r) { if (r && r.id) got[r.id] = r; }); } catch (e) {}
     if (!window.FBDB) return Promise.resolve(got);
     return Promise.all([q('paid'), q('partial')]).then(function () { return got; });
   }
@@ -264,7 +264,7 @@
   }
   window.bmhTpaReceivedOpen = function () {
     var wrap = document.getElementById('tpa-case-detail'); if (!wrap) return;
-    var t = today(), first = t.slice(0, 8) + '01';
+    var t = today(), first = '2025-01-01'; // all claims received, unless the dates are narrowed
     wrap.innerHTML = '<div style="font-size:15px;font-weight:900;color:#1A3C6E;margin-bottom:8px">📄 Claims received</div>'
       + '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px"><div class="form-group" style="margin:0"><label class="fl">From</label><input type="date" id="tpa-rec-from" value="' + first + '" max="' + t + '"></div><div class="form-group" style="margin:0"><label class="fl">To</label><input type="date" id="tpa-rec-to" value="' + t + '" max="' + t + '"></div>'
       + '<button class="btn btn-gold btn-sm" onclick="bmhTpaReceivedShow()">Show</button><button class="btn btn-outline btn-sm" onclick="bmhTpaReceivedPrint()">🖨 Print</button><button class="btn btn-outline btn-sm" onclick="closeTPACaseDetail()">Close</button></div>'
