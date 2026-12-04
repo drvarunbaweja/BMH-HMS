@@ -4420,6 +4420,7 @@ function openPatient(bmhId, opts) {
     const el = document.getElementById(id);
     if (el) el.checked = true;
   });
+  { const ancCal = document.getElementById('obg-inc-anc-cal'); if (ancCal) ancCal.checked = false; }
   // Slit lamp chips — already handled by resetSlitLampExamination() above (clears inline styles too)
   // DX list — clear all including tags
   const dxList = document.getElementById('rx-diagnosis-list');
@@ -33387,9 +33388,10 @@ function obgDeliveryOtRowsByPatient() {
 // Expected deliveries: only patients whose OBG visit has ANC ticked (getObgAncVisitCandidates).
 // EDD = saved EDD, else LMP + 280 days from that ANC visit. Delivered / booked status comes
 // from the OT register for this pregnancy (OT date on/after LMP).
-function getExpectedDeliveryRows() {
-  const fromVal = document.getElementById('rep-surg-from')?.value || '';
-  const toVal = document.getElementById('rep-surg-to')?.value || '';
+function getExpectedDeliveryRows(opts) {
+  const allDates = !!(opts && opts.allDates);
+  const fromVal = allDates ? '' : (document.getElementById('rep-surg-from')?.value || '');
+  const toVal = allDates ? '' : (document.getElementById('rep-surg-to')?.value || '');
   const centreFilter = document.getElementById('rep-centre')?.value || '';
   const pool = (Array.isArray(window._BMH_ALL_PATIENTS_CACHE) && window._BMH_ALL_PATIENTS_CACHE.length)
     ? window._BMH_ALL_PATIENTS_CACHE
@@ -55828,7 +55830,7 @@ window.addEventListener('DOMContentLoaded', function() {
     // 1. Permanent records (stay until dropped)
     Object.keys(followups || {}).forEach(function (key) {
       const rec = followups[key];
-      if (!rec || !rec.bmhId || !rec.proc || rec.kind === 'delivery') return;
+      if (!rec || !rec.bmhId || !rec.proc || rec.kind === 'delivery' || rec.kind === 'anc') return;
       const p = poolById.get(rec.bmhId) || {};
       byKey.set(key, {
         key: key, bmhId: rec.bmhId, patient: p.name || rec.patient || '—', mobile: p.mob || rec.mobile || '',
@@ -56411,7 +56413,7 @@ window.addEventListener('DOMContentLoaded', function() {
     selectedNext = null;
     ensureModal();
     const rec = followups[key] || {};
-    const statusLine = row.dropped ? 'Dropped from list' : (row.kind === 'delivery' && typeof expectedDeliveryStatusText === 'function' && row.state) ? expectedDeliveryStatusText(row) : row.status === 'done' ? 'Done ' + fmt(row.ot && row.ot.date) : (row.status === 'scheduled' ? 'OT booked ' + fmt(row.ot && row.ot.date) : 'Not done yet');
+    const statusLine = row.dropped ? 'Dropped from list' : (row.kind === 'anc' && row.ancStatus) ? row.ancStatus : (row.kind === 'delivery' && typeof expectedDeliveryStatusText === 'function' && row.state) ? expectedDeliveryStatusText(row) : row.status === 'done' ? 'Done ' + fmt(row.ot && row.ot.date) : (row.status === 'scheduled' ? 'OT booked ' + fmt(row.ot && row.ot.date) : 'Not done yet');
     document.getElementById('adv-fu-head').innerHTML = '<div style="font-size:15px;font-weight:900;color:var(--bmh-blue)">' + esc(row.patient) + '</div>'
       + '<div>' + esc(row.bmhId) + ' · ' + esc(row.ageSex || '—') + (row.mobile ? ' · <a href="tel:' + esc(String(row.mobile).replace(/[^0-9+]/g, '')) + '">📱 ' + esc(row.mobile) + '</a>' : '') + '</div>'
       + '<div><b>' + esc(row.proc) + '</b> · ' + esc(deptLabel(row.dept)) + '</div>'
@@ -56533,11 +56535,11 @@ window.addEventListener('DOMContentLoaded', function() {
       if (!isDue(rec)) return false;
       if (!scope.admin && rec.dept !== scope.dept) return false;
       if (scope.centre && rec.centre && String(rec.centre).toUpperCase() !== scope.centre) return false;
-      if (ots.length && rec.kind !== 'delivery') {
+      if (ots.length && rec.kind !== 'delivery' && rec.kind !== 'anc') {
         const ot = findOtMatch({ bmhId: rec.bmhId, proc: rec.proc, eye: rec.eye, advisedDate: rec.advisedDate }, ots);
         if (ot && otDone(ot)) return false;
       }
-      if (rec.kind !== 'delivery' && (findRxDone({ bmhId: rec.bmhId, proc: rec.proc, eye: rec.eye, advisedDate: rec.advisedDate }) || findPayDone({ bmhId: rec.bmhId, proc: rec.proc, eye: rec.eye, advisedDate: rec.advisedDate }))) return false;
+      if (rec.kind !== 'delivery' && rec.kind !== 'anc' && (findRxDone({ bmhId: rec.bmhId, proc: rec.proc, eye: rec.eye, advisedDate: rec.advisedDate }) || findPayDone({ bmhId: rec.bmhId, proc: rec.proc, eye: rec.eye, advisedDate: rec.advisedDate }))) return false;
       return true;
     });
   }
@@ -56586,7 +56588,7 @@ window.addEventListener('DOMContentLoaded', function() {
     const el = document.getElementById('rep-surgery-result');
     const src = document.getElementById('rep-surg-source')?.value || '';
     if (el && src === 'advised' && el.offsetParent !== null) renderReport(el);
-    if (el && src === 'deliveries' && el.offsetParent !== null && typeof generateSurgeryReport === 'function') generateSurgeryReport();
+    if (el && (src === 'deliveries' || src === 'anc') && el.offsetParent !== null && typeof generateSurgeryReport === 'function') generateSurgeryReport();
   }
   function ensureListening() {
     if (listening || !window.FBDB || !currentUser()) return;
@@ -56673,7 +56675,7 @@ window.addEventListener('DOMContentLoaded', function() {
     f[name] = value;
     const el = document.getElementById('rep-surgery-result');
     const src = document.getElementById('rep-surg-source')?.value || '';
-    if (el && src === 'deliveries' && typeof generateSurgeryReport === 'function') generateSurgeryReport();
+    if (el && (src === 'deliveries' || src === 'anc') && typeof generateSurgeryReport === 'function') generateSurgeryReport();
     else if (el) renderReport(el);
   };
   // Light check every 30 s: start the small follow-up listener once a
